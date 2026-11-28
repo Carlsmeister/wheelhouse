@@ -1,5 +1,7 @@
 import React from 'react'
 import { createRoot } from 'react-dom/client'
+import '@xyflow/react/dist/style.css'
+import '@xterm/xterm/css/xterm.css'
 import '@wheelhouse/styles.css'
 import '@wheelhouse/marin.css'
 import '@wheelhouse/fork.css'
@@ -18,9 +20,11 @@ window.fetch = async (input, init) => {
     return new Response('{}', { headers: { 'content-type': 'application/json' } })
   }
   if (url === '/api/usage' && (!init?.method || init.method === 'GET')) return new Response(JSON.stringify({ claude: { days: {} }, codex: { days: {} }, scannedAt: 0 }))
+  record('unexpected-transport', { url })
   throw Error('Unexpected transport blocked: ' + url)
 }
-window.WebSocket = class { constructor() { record('blocked-websocket'); throw Error('WebSocket forbidden') } } as any
+const BlockedWebSocket = class { constructor() { record('blocked-websocket'); throw Error('WebSocket forbidden') } }
+window.WebSocket = BlockedWebSocket as any
 const { useStore } = await import('@wheelhouse/store')
 const { TopBar } = await import('@wheelhouse/components/TopBar')
 const { ConfirmSheet } = await import('@wheelhouse/components/Panels')
@@ -43,8 +47,10 @@ const closeWorkspace = (id: string) => {
 const describe = (e: Element | null): any => e ? { tag: e.tagName, cls: e.getAttribute('class'), text: e.textContent?.slice(0, 60), tab: e.closest('.tab')?.textContent } : null
 for (const type of ['pointerdown', 'mousedown', 'mouseup', 'click', 'dblclick']) document.addEventListener(type, (e: any) => record('event', { type, detail: e.detail, x: e.clientX, y: e.clientY, target: describe(e.target) }), true)
 window.addEventListener('unhandledrejection', (e) => record('unhandledrejection', { error: String(e.reason) }))
+window.addEventListener('error', (e) => record('uncaught-error', { error: e.message }))
 function reset({ count = 3, active = 'a', agents = false, secondAgent = false, delay = false, sheet = true, reject = 0 } = {}) {
   root?.unmount()
+  window.WebSocket = BlockedWebSocket as any
   pendingKills.splice(0).forEach((r) => r())
   delayedKill = delay
   rejectedKills = reject
@@ -62,7 +68,52 @@ function reset({ count = 3, active = 'a', agents = false, secondAgent = false, d
   root = createRoot(document.getElementById('root')!)
   root.render(<><TopBar />{sheet && <ConfirmSheet />}</>)
 }
-;(window as any).probe = { reset, state, trace, outcomes, release: () => { record('release-kills', { count: pendingKills.length }); pendingKills.splice(0).forEach((r) => r()) }, pending: () => pendingKills.length, answer: (ok: boolean) => useStore.getState().confirming?.answer(ok), close: closeWorkspace,
+// Mount production card renderers without App's board-loading and persistence effects.
+async function resetResize() {
+  root?.unmount()
+  const [{ ReactFlow }, { ConsoleNode }, { ShapeNode, SHAPE_DEFAULTS }, { BottomBar }] = await Promise.all([
+    import('@xyflow/react'), import('@wheelhouse/components/ConsoleNode'),
+    import('@wheelhouse/components/Shapes'), import('@wheelhouse/components/BottomBar'),
+  ])
+  window.WebSocket = class {
+    readyState = 0
+    onopen: ((event: Event) => void) | null = null
+    onmessage: ((event: MessageEvent) => void) | null = null
+    onclose: ((event: CloseEvent) => void) | null = null
+    onerror: ((event: Event) => void) | null = null
+    constructor(address: string) {
+      const url = new URL(address)
+      record('mock-websocket', { url: address })
+      if (url.origin !== `ws://${location.host}` || url.pathname !== '/ws/pty' ||
+          url.searchParams.get('id') !== 'synthetic-resize-console' || url.searchParams.get('cwd') !== '/synthetic') {
+        record('unexpected-transport', { url: address })
+        throw Error('Unexpected WebSocket blocked: ' + address)
+      }
+      queueMicrotask(() => { if (this.readyState === 0) { this.readyState = 1; this.onopen?.(new Event('open')) } })
+    }
+    send(data: string) { record('mock-websocket-send', { data }) }
+    close() { this.readyState = 3; record('mock-websocket-close') }
+  } as any
+  const nodes = [
+    { id: 'synthetic-resize-console', type: 'console', selected: true, position: { x: 100, y: 100 }, width: 400, height: 280, style: { width: 400, height: 280 }, data: { agent: 'codex', name: 'Synthetic resize console', cwd: '/synthetic', epoch: 0 } },
+    { id: 'synthetic-resize-rectangle', type: 'shape', selected: true, position: { x: 600, y: 150 }, width: 240, height: 160, style: { width: 240, height: 160 }, data: { ...SHAPE_DEFAULTS, kind: 'rect' } },
+  ]
+  useStore.setState({ ...base, loaded: false, installed: [], live: {}, projects: [{ path: '/synthetic', name: 'Synthetic', workspaces: [{ id: 'resize', name: 'Resize', nodes, edges: [] }], activeWs: 'resize', memories: [], openedAt: 0 }], active: '/synthetic' })
+  const nodeTypes = { console: ConsoleNode, shape: ShapeNode }
+  function ResizeCanvas() {
+    const cards = useStore((s) => s.projects[0].workspaces[0].nodes)
+    return <div style={{ position: 'fixed', inset: 0 }}>
+      <ReactFlow nodes={cards} edges={[]} nodeTypes={nodeTypes} onNodesChange={base.onNodesChange}
+        defaultViewport={{ x: 0, y: 0, zoom: 1 }} onInit={(flow) => useStore.setState({ flow })} />
+      <BottomBar />
+    </div>
+  }
+  trace.length = 0
+  outcomes.length = 0
+  root = createRoot(document.getElementById('root')!)
+  root.render(<ResizeCanvas />)
+}
+;(window as any).probe = { resetResize, reset, state, trace, outcomes, release: () => { record('release-kills', { count: pendingKills.length }); pendingKills.splice(0).forEach((r) => r()) }, pending: () => pendingKills.length, answer: (ok: boolean) => useStore.getState().confirming?.answer(ok), close: closeWorkspace,
   switchProject: () => {
     const p = useStore.getState().projects[0]
     useStore.setState((s) => ({ projects: [...s.projects, { ...p, path: '/synthetic-other', name: 'Other', activeWs: 'b' }], active: '/synthetic-other' }))

@@ -2412,8 +2412,8 @@ button.link:hover {
   background: var(--accent-soft);
 }
 
-/* ---------- bottom ---------- */
-.bottom {
+/* ---------- bottom bar ---------- */
+.bottom-bar {
   position: absolute;
   left: 50%;
   bottom: 16px;

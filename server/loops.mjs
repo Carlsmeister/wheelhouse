@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import crypto from 'node:crypto'
+import { writeDurable } from './durable.mjs'
 
 const FILE = path.join(process.env.WHEELHOUSE_DATA || path.join(os.homedir(), '.wheelhouse'), 'loops.json')
 const SHELL = process.env.SHELL || '/bin/zsh'
@@ -38,8 +39,7 @@ export function createLoops({ sessions, sendPrompt, broadcast, run }) {
   const list = () => [...loops.values()]
 
   const publish = () => {
-    fs.writeFileSync(FILE + '.tmp', JSON.stringify(list(), null, 2))
-    fs.renameSync(FILE + '.tmp', FILE)
+    writeDurable(FILE, JSON.stringify(list(), null, 2))
     broadcast({ type: 'loops', loops: list() })
   }
 

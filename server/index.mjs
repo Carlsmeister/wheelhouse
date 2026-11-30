@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url'
 import { WebSocketServer } from 'ws'
 import pty from 'node-pty'
 import { AGENTS, agentById } from '../shared/agents.js'
-import { createLoops } from './loops.mjs'
+import { createLoops, TYPING_MS } from './loops.mjs'
 import { copyFromVibeboard } from './migrate.mjs'
 import { writeDurable } from './durable.mjs'
 import { readConversation, readTranscript } from './transcript.mjs'
@@ -426,9 +426,11 @@ const stillTyped = (s, text) =>
 // Removed from prompt text: the C0 controls but newline and tab, DEL, and the C1 controls.
 const CONTROLS = /[\x00-\x08\x0b-\x1f\x7f-\x9f]/g
 
-// A prompt typed over a question would answer it: it waits until the question is answered or gone.
+// A prompt typed over a question would answer it: it waits until the question is answered or gone,
+// and until the user has stopped typing in the console.
 const HOLD_POLL_MS = 250
 const asking = (s) => !!s.ask || s.status === 'needs'
+const typing = (s) => Date.now() - s.lastInputAt < TYPING_MS
 // What the screen shows right now, before the 150 ms ask timer publishes it. A menu answered on the
 // board but left on screen does not count. A console that exits mid-read counts as asking, so no
 // Return follows; the caller then finds it gone and drops the prompt.
@@ -448,7 +450,7 @@ function sendPrompt(s, raw) {
   let busy = s.status === 'working'
   s.queue = (s.queue || Promise.resolve()).then(async () => {
     let waited = false
-    while (sessions.get(s.id) === s && (asking(s) || (await questionOnScreen(s)))) {
+    while (sessions.get(s.id) === s && (asking(s) || (await questionOnScreen(s)) || typing(s))) {
       waited = true
       await sleep(HOLD_POLL_MS)
     }

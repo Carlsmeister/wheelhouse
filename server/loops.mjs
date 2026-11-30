@@ -9,7 +9,7 @@ import { writeDurable } from './durable.mjs'
 const FILE = path.join(process.env.WHEELHOUSE_DATA || path.join(os.homedir(), '.wheelhouse'), 'loops.json')
 const SHELL = process.env.SHELL || '/bin/zsh'
 const COOLDOWN_MS = 10_000
-const TYPING_MS = 5_000 // no loop types into a console the user touched this recently
+export const TYPING_MS = 5_000 // no automatic prompt types into a console the user touched this recently
 const ECHO_MS = 2_000 // output right after a fire is the echo of our own instruction
 const MAX_TIMER = 2 ** 31 - 1 // setTimeout/setInterval treat anything larger as 1ms
 

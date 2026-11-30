@@ -138,6 +138,18 @@ test('an overflowing partial line fails rather than manufacturing an announcemen
     cause(/^startup failed: startup output line limit overflow$/))
 })
 
+test('an overflowing stderr line after startup does not fail later requests', async (t) => {
+  const f = await setup(t).start(childServer('console.log(line)', "if (req.url === '/spew') process.stderr.write('x'.repeat(70000), () => res.end('ok')); else res.end('[]')"))
+  // Proceed only once the fixture has read past the line limit; the line ends without a newline.
+  await f.request('GET', '/spew')
+  for (const begin = Date.now(); !f.diagnostics().includes('stderr [truncated]');) {
+    assert.ok(Date.now() - begin < 2000, 'the long stderr line never reached the fixture')
+    await new Promise((r) => setTimeout(r, 10))
+  }
+  assert.deepEqual(await (await f.request('GET', '/api/sessions')).json(), [])
+  f.assertAlive()
+})
+
 test('death after announcement before health fails startup', async (t) => {
   // The child dies on the first health probe, so the health loop alone must notice, well before
   // the 5 s startup budget; a loop that ignores liveness reports the deadline instead.

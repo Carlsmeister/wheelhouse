@@ -75,7 +75,7 @@ export async function startServerFixture({ root, home, shell = process.env.SHELL
     delete env.NODE_ENV
     const child = spawn(command, args, { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'] })
     const a = { child, out: { bytes: Buffer.alloc(0), truncated: false }, err: { bytes: Buffer.alloc(0), truncated: false },
-      exited: false, closed: false, code: null, signal: null, spawnError: null, announced: false, collision: false, parserError: null }
+      exited: false, closed: false, code: null, signal: null, spawnError: null, announced: false, ready: false, collision: false, parserError: null }
     a.metadata = () => `pid=${child.pid ?? 'unassigned'} endpoint=${base} home=${home} data=${path.join(home, '.wheelhouse')} attempt=${attempt} exit=${a.spawnError ? `spawn:${a.spawnError.code}` : a.exited ? a.code : 'running'} signal=${a.signal ?? 'none'} close=${a.closed}`
     let exitResolve, closeResolve
     const exited = new Promise((r) => { exitResolve = r })
@@ -110,7 +110,8 @@ export async function startServerFixture({ root, home, shell = process.env.SHELL
     const stdoutLine = lineParser((line) => { if (line === `Wheelhouse server on ${base}`) a.announced = true })
     const stderrLine = lineParser((line) => { if (line === `port ${port} is in use by another program`) a.collision = true })
     child.stdout.on('data', (chunk) => { capture(a.out, chunk); if (!a.announced) stdoutLine(chunk) })
-    child.stderr.on('data', (chunk) => { capture(a.err, chunk); stderrLine(chunk) })
+    // Collision lines matter only during startup; a long line once ready must not fail later requests.
+    child.stderr.on('data', (chunk) => { capture(a.err, chunk); if (!a.ready) stderrLine(chunk) })
 
     const assertAlive = () => {
       if (a.spawnError) throw fail(`spawn error: ${a.spawnError.message}`)
@@ -159,7 +160,7 @@ export async function startServerFixture({ root, home, shell = process.env.SHELL
         assertAlive()
         try {
           const response = await request('GET', '/api/sessions', undefined, {}, Math.min(1000, remaining(deadline)))
-          if (response.ok) { assertAlive(); return { port, base, home, pid: child.pid, request, assertAlive, diagnostics, stop } }
+          if (response.ok) { assertAlive(); a.ready = true; return { port, base, home, pid: child.pid, request, assertAlive, diagnostics, stop } }
         } catch { assertAlive() }
         await pause(Math.min(30, remaining(deadline)))
       }

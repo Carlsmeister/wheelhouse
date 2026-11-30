@@ -12,6 +12,7 @@ import WebSocket from 'ws'
 import { readConversation, readTranscript } from '../server/transcript.mjs'
 import { parseAsk } from '../shared/prompts.js'
 import { startServerFixture } from './helpers/server-fixture.mjs'
+import { plain, waitForMenu, waitForShell } from './helpers/server-readiness.mjs'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 const HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'vibeboard-test-'))
@@ -21,7 +22,6 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const api = (method, url, body, headers = {}) =>
   fixture.request(method, url, body, headers)
 const sessions = async () => (await api('GET', '/api/sessions')).json()
-const plain = (text) => text.replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]/g, '')
 const until = async (fn, ms = 8000) => {
   const t0 = Date.now()
   while (Date.now() - t0 < ms) {
@@ -37,6 +37,7 @@ const openShell = (id, cwd = HOME) =>
     ws.on('error', reject)
   })
 const tail = async (id) => (await (await api('POST', `/api/pty/${id}/tail`, { chars: 4000 })).json()).text
+const shellReady = (ws, id) => waitForShell({ ws, id, tail, assertAlive: fixture.assertAlive, diagnostics: fixture.diagnostics })
 
 before(async () => {
   // Pretend the server was launched from inside a Claude Code session. Consoles run zsh, the Mac's own
@@ -109,7 +110,7 @@ test('an account profile name cannot point outside the profiles folder', async (
 
 test('prompts sent back to back reach the console as separate prompts', async () => {
   const ws = await openShell('t-queue')
-  await sleep(800)
+  await shellReady(ws, 't-queue')
   await Promise.all([api('POST', '/api/pty/t-queue/input', { prompt: 'echo QA_$((1+1))' }), api('POST', '/api/pty/t-queue/input', { prompt: 'echo QB_$((2+2))' })])
   assert.ok(await until(async () => /QA_2\s[\s\S]*QB_4/.test(await tail('t-queue'))), 'both prompts should run')
   assert.ok(!(await tail('t-queue')).includes('QA_2echo'), 'prompts fused into one line')
@@ -146,7 +147,7 @@ test('state round-trips and garbage is refused', async () => {
 
 test('shell console runs commands and hooks drive status', async () => {
   const ws = await openShell('t-shell')
-  await sleep(800)
+  await shellReady(ws, 't-shell')
   ws.send(JSON.stringify({ t: 'i', d: 'echo VB_$((40+2))_[$CLAUDECODE$CLAUDE_CODE_CHILD_SESSION]\r' }))
   assert.ok(await until(async () => (await tail('t-shell')).includes('VB_42_[]')), 'echo output missing or Claude session env leaked into the console')
 
@@ -190,7 +191,7 @@ test("Claude's sub-agents show on their console while they run", async () => {
 test('a hand-off carries one console\'s work to another as a prompt', async () => {
   const a = await openShell('t-from')
   const b = await openShell('t-to')
-  await sleep(800)
+  await Promise.all([shellReady(a, 't-from'), shellReady(b, 't-to')])
   a.send(JSON.stringify({ t: 'i', d: 'echo WORK_$((20+3))_DONE\r' }))
   assert.ok(await until(async () => (await tail('t-from')).includes('WORK_23_DONE')))
   const handoff = (body) => api('POST', '/api/handoff', { from: 't-from', to: 't-to', fromName: 'Maya', toName: 'Otto', ...body })
@@ -330,7 +331,7 @@ test('the git panel saves a snapshot, publishes the branch and pulls', async () 
 
 test('kill escalates past processes that ignore SIGHUP', async () => {
   const ws = await openShell('t-stubborn')
-  await sleep(800)
+  await shellReady(ws, 't-stubborn')
   // exec: the PTY's own process becomes one that ignores SIGHUP and SIGTERM, exactly like Claude Code.
   ws.send(JSON.stringify({ t: 'i', d: `exec node -e "process.on('SIGHUP',()=>{});process.on('SIGTERM',()=>{});setInterval(()=>{},1e3)"\r` }))
   await sleep(1200)
@@ -440,12 +441,14 @@ test('a question is only answered while it is still the one on screen', async ()
   const ws = await openShell('choose-1')
   const answer = (askId, index) => api('POST', '/api/pty/choose-1/choose', { askId, index })
   assert.equal((await answer('nothing-asked', 0)).status, 409) // no menu on screen
+  await shellReady(ws, 'choose-1')
 
   const menu = 'Do you want to proceed?\\n❯ 1. Yes\\n  2. No\\n'
   ws.send(JSON.stringify({ t: 'i', d: `clear; printf '${menu}'; cat >/dev/null\r` }))
   const ask = parseAsk('Do you want to proceed?\n❯ 1. Yes\n  2. No\n')
   assert.ok(await until(async () => (await tail('choose-1')).includes('2. No'))) // printed, before going further
-  await sleep(300)
+  // Printed text can run ahead of the server's own screen: wait until it sees the question.
+  await waitForMenu({ answer, askId: ask.id, assertAlive: fixture.assertAlive, diagnostics: fixture.diagnostics })
 
   assert.equal((await answer('another-question', 0)).status, 409)
   assert.equal((await answer(ask.id, 9)).status, 400)

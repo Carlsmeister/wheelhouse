@@ -34,9 +34,10 @@ const cause = (pattern, check = () => {}) => (e) => { assert.match(e.message.spl
 // process unscheduled for over 1 s, and 1 s budgets failed with the stub still silent. 3 s covers a
 // 1.5 s stall twice over.
 const SPOKEN_MS = 3000
-// Defaults for a child expected to start and stop cleanly, with load margin: spawn to announcement
-// measured at most 369 ms and SIGTERM to close at most 171 ms, at a load average near 50 on 8 CPUs.
-// A test that expects a timeout or forced cleanup passes its own short budget.
+// A child expected to start and stop cleanly gets the fixture's own budgets (30 s startup, 5 s
+// SIGTERM grace, 2 s SIGKILL). Under full-suite load SIGTERM to exit took at most 194 ms, but loaded
+// suites left processes unscheduled for over 1 s, and a 600 ms grace forced the cleanup of a child
+// that was exiting. A test that expects a timeout or forced cleanup shortens only that step's budget.
 const setup = (t, allowForced = false) => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'wheelhouse-fixture-test-'))
   let fixture
@@ -52,7 +53,7 @@ const setup = (t, allowForced = false) => {
     home,
     start: async (source, options = {}) => {
       try {
-        fixture = await startServerFixture({ root: ROOT, home, shell: '/bin/sh', startupMs: 5000, stopMs: 600, killMs: 250,
+        fixture = await startServerFixture({ root: ROOT, home, shell: '/bin/sh',
           ...(source === undefined ? {} : { args: ['-e', source] }), ...options })
       } catch (e) { retainHome = e.message.includes('HOME retained'); throw e }
       return fixture
@@ -155,7 +156,7 @@ test('an overflowing stderr line after startup does not fail later requests', as
 
 test('death after announcement before health fails startup', async (t) => {
   // The child dies on the first health probe, so the health loop alone must notice, well before
-  // the 5 s startup budget; a loop that ignores liveness reports the deadline instead.
+  // the 30 s startup budget; a loop that ignores liveness reports the deadline instead.
   const begin = Date.now()
   await assert.rejects(setup(t).start(childServer('console.log(line)', "process.stderr.write('health probe\\n', () => process.exit(4))")),
     cause(/^startup failed: owned child exited$/, (e) => assert.match(e.message, /exit=4 .*health probe/s)))
@@ -200,7 +201,8 @@ test('fixture requests bound complete response-body consumption and preserve raw
 
 test('an explicit request budget permits an existing blocking MCP-style response', async (t) => {
   const f = await setup(t).start(childServer('console.log(line)', "if (req.url === '/blocking') setTimeout(() => res.end('result'), 1100); else res.end('[]')"))
-  assert.equal(await (await f.request('POST', '/blocking', {}, {}, 2000)).text(), 'result')
+  // 1100 ms is past the 1 s startup-probe cap; the 4 s budget leaves a stalled exchange 2.9 s.
+  assert.equal(await (await f.request('POST', '/blocking', {}, {}, 4000)).text(), 'result')
 })
 
 test('repeated stop calls share graceful cleanup and work after an earlier exit', async (t) => {
@@ -214,9 +216,10 @@ test('repeated stop calls share graceful cleanup and work after an earlier exit'
 })
 
 test('forced shutdown is bounded and rejects even after SIGKILL confirms exit', async (t) => {
-  const f = await setup(t, true).start(childServer('console.log(line)', "res.end('[]')", "process.on('SIGTERM', () => {})"), { stopMs: 80, killMs: 250 })
+  const f = await setup(t, true).start(childServer('console.log(line)', "res.end('[]')", "process.on('SIGTERM', () => {})"), { stopMs: 80 })
   const begin = Date.now()
-  await assert.rejects(f.stop(), /forced|SIGKILL/)
+  // Only the confirmed path: a SIGKILL whose exit was never observed reports `SIGKILL exit timed out`.
+  await assert.rejects(f.stop(), /forced SIGKILL cleanup/)
   assert.ok(Date.now() - begin < 1200)
   absent(f.pid)
   await assert.rejects(f.stop(), /forced|SIGKILL/)

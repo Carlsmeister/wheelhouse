@@ -428,6 +428,7 @@ export const useStore = create<S>((set, get) => {
         api
           .getState()
           .then((saved) => {
+            boardRevision = typeof saved.revision === 'number' ? saved.revision : 0
             const { recovered, ...state } = saved as Partial<S> & { recovered?: string }
             set({ ...migrate(state, get()), loaded: true })
             set((s) => ({ ready: s.liveReady }))
@@ -1001,13 +1002,15 @@ export const useStore = create<S>((set, get) => {
 })
 
 // ---------- persistence ----------
+// The revision this page last loaded or saved; every save sends it, so the server can refuse a stale one.
+let boardRevision = 0
 const snapshot = () => {
   const { projects, active, settings, presets } = useStore.getState()
   const clean = projects.map((p) => ({
     ...p,
     workspaces: p.workspaces.map((w) => ({ ...w, nodes: w.nodes.map(({ selected: _s, dragging: _d, ...n }) => n) })),
   }))
-  return { version: BOARD_VERSION, projects: clean, active, settings, presets }
+  return { version: BOARD_VERSION, revision: boardRevision, projects: clean, active, settings, presets }
 }
 
 // One PUT in flight at a time: two racing uploads could land an older state last.
@@ -1022,13 +1025,29 @@ async function save() {
   if (saving) return void (dirty = true)
   saving = true
   try {
-    await api.putState(snapshot())
+    const { revision } = await api.putState(snapshot())
+    if (typeof revision === 'number') boardRevision = revision
     saveFailures = 0
   } catch (e) {
-    // Nothing is lost while the page stays open: the board goes on trying, and says so only if it lasts.
-    saveFailures++
-    if (saveFailures === SAVE_FAILURES_BEFORE_TELLING) useStore.getState().notify(`Your board could not be saved: ${(e as Error).message}. Still trying.`)
-    saveTimer = setTimeout(save, Math.min(MAX_SAVE_RETRY_MS, 1000 * 2 ** saveFailures))
+    const status = (e as { status?: number }).status
+    if (status === 409) {
+      saveFailures = 0
+      try {
+        const saved = await api.getState()
+        boardRevision = typeof saved.revision === 'number' ? saved.revision : 0
+        useStore.setState(migrate(saved, useStore.getState()))
+        clearTimeout(saveTimer)
+        saveTimer = undefined
+        dirty = false
+        useStore.getState().notify('This board was changed in another window, so it now shows that version. Your latest changes here were not saved.')
+      } catch (failure) {
+        retrySave(failure)
+      }
+    } else if (status === 413) {
+      saveFailures = 0
+      const mb = (new Blob([JSON.stringify(snapshot())]).size / 1024 / 1024).toFixed(1)
+      useStore.getState().notify(`Your board is too large to save: it is ${mb} MB. Pasted images make a board this large; remove some and it saves again.`)
+    } else retrySave(e)
   } finally {
     saving = false
     if (dirty) {
@@ -1038,8 +1057,16 @@ async function save() {
   }
 }
 
+// Any other failure loses nothing while the page stays open: the board goes on trying, and says so only if it lasts.
+function retrySave(e: unknown) {
+  saveFailures++
+  if (saveFailures === SAVE_FAILURES_BEFORE_TELLING) useStore.getState().notify(`Your board could not be saved: ${(e as Error).message}. Still trying.`)
+  saveTimer = setTimeout(save, Math.min(MAX_SAVE_RETRY_MS, 1000 * 2 ** saveFailures))
+}
+
 useStore.subscribe((s, prev) => {
-  if (!s.loaded) return
+  // A board just read from the server holds nothing new, and saving it would make every other open page stale.
+  if (!s.loaded || !prev.loaded) return
   if (s.projects === prev.projects && s.active === prev.active && s.settings === prev.settings && s.presets === prev.presets) return
   clearTimeout(saveTimer)
   saveTimer = setTimeout(save, 400)
@@ -1060,6 +1087,7 @@ addEventListener('visibilitychange', () => {
   save()
 })
 const KEEPALIVE_LIMIT = 60_000
+// A stale page's last save is refused and lost here: the page cannot reload while it goes away.
 addEventListener('pagehide', () => {
   if (!saveTimer) return
   clearTimeout(saveTimer)

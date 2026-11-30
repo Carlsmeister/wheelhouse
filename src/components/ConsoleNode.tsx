@@ -67,12 +67,12 @@ const terminalLook = (theme: Theme) => (theme === 'light' ? { theme: LIGHT, mini
 
 export type ConsoleStatus = 'idle' | 'working' | 'needs' | 'done' | 'paused' | 'stopped'
 
-export function StatusPill({ status }: { status: ConsoleStatus }) {
+export function StatusPill({ status, held }: { status: ConsoleStatus; held?: boolean }) {
   const label = { idle: 'Ready', working: 'Working', needs: 'Needs you', done: 'Done', paused: 'Paused', stopped: 'Stopped' }[status]
   return (
-    <span className={`status-pill ${status}`}>
+    <span className={`status-pill ${status}`} title={held ? 'An automatic prompt waits here until you answer the question.' : undefined}>
       <span className="dot" />
-      {label}
+      {held ? `${label} · prompt held` : label}
     </span>
   )
 }
@@ -485,7 +485,7 @@ function ConsoleNodeImpl({ id, data, selected, width, height }: NodeProps<Node<C
               </button>
             </div>
           )}
-          <StatusPill status={status} />
+          <StatusPill status={status} held={!!live?.held} />
           <button className="icon-btn sm nodrag" title="Pass this agent's work to another one" onClick={() => setHandMenu((v) => !v)}>
             <Forward size={15} />
           </button>

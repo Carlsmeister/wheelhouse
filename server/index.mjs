@@ -150,7 +150,7 @@ const broadcast = (msg) => {
   for (const c of eventClients) if (c.readyState === 1) c.send(s)
 }
 
-const summary = (s) => ({ id: s.id, agent: s.agent.id, status: s.status, statusAt: s.statusAt, cwd: s.cwd, paused: s.paused, pid: s.pty.pid, subagents: [...s.subagents.values()], ask: s.ask, activity: s.activity, started: !!s.started })
+const summary = (s) => ({ id: s.id, agent: s.agent.id, status: s.status, statusAt: s.statusAt, cwd: s.cwd, paused: s.paused, pid: s.pty.pid, subagents: [...s.subagents.values()], ask: s.ask, activity: s.activity, started: !!s.started, held: !!s.held })
 
 // Every console also draws into an invisible screen, so a question from the agent can be read off it
 // and offered as buttons. The agents' own menus stay the source of truth. The callback still runs
@@ -163,6 +163,13 @@ function publishAsk(s, ask) {
   s.ask = ask
   broadcast({ type: 'ask', id: s.id, ask })
   if (fresh) setStatus(s, 'needs')
+}
+
+// Whether an automatic prompt waits behind a question in this console.
+function setHeld(s, held) {
+  if (held === !!s.held) return
+  s.held = held
+  broadcast({ type: 'held', id: s.id, held })
 }
 
 // Something new is in the transcript: open conversations read it again. The hook can fire a moment
@@ -450,10 +457,14 @@ function sendPrompt(s, raw) {
   let busy = s.status === 'working'
   s.queue = (s.queue || Promise.resolve()).then(async () => {
     let waited = false
-    while (sessions.get(s.id) === s && (asking(s) || (await questionOnScreen(s)) || typing(s))) {
+    while (sessions.get(s.id) === s) {
+      const question = asking(s) || (await questionOnScreen(s))
+      setHeld(s, question && sessions.get(s.id) === s)
+      if (!question && !typing(s)) break
       waited = true
       await sleep(HOLD_POLL_MS)
     }
+    setHeld(s, false)
     if (sessions.get(s.id) !== s) return false
     if (waited) busy = s.status === 'working'
     const taken = s.submits || 0

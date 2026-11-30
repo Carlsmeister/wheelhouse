@@ -492,12 +492,12 @@ export const useStore = create<S>((set, get) => {
             else delete handing[`${e.from}>${e.to}`]
             return { handing }
           })
-        else if (e.type === 'ask' || e.type === 'activity' || e.type === 'conversation')
+        else if (e.type === 'ask' || e.type === 'activity' || e.type === 'held' || e.type === 'conversation')
           set((s) => {
             const cur = s.live[e.id]
             if (!cur) return {}
             const next =
-              e.type === 'ask' ? { ...cur, ask: e.ask } : e.type === 'activity' ? { ...cur, activity: e.text } : { ...cur, tick: (cur.tick ?? 0) + 1, started: cur.started || e.started }
+              e.type === 'ask' ? { ...cur, ask: e.ask } : e.type === 'activity' ? { ...cur, activity: e.text } : e.type === 'held' ? { ...cur, held: e.held } : { ...cur, tick: (cur.tick ?? 0) + 1, started: cur.started || e.started }
             return { live: { ...s.live, [e.id]: next } }
           })
         else if (e.type === 'subagents')

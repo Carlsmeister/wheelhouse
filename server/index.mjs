@@ -421,7 +421,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const SUBMIT_WAIT_MS = 1500
 const INPUT_LINES = 8
 const stillTyped = (s, text) =>
-  new Promise((resolve) => s.screen.write('', () => resolve(screenOf(s.screen).split('\n').slice(-INPUT_LINES).join('\n').includes(text.trim().slice(0, 20)))))
+  new Promise((resolve) => s.screen.write('', () => resolve(sessions.get(s.id) === s && screenOf(s.screen).split('\n').slice(-INPUT_LINES).join('\n').includes(text.trim().slice(0, 20)))))
 
 // Removed from prompt text: the C0 controls but newline and tab, DEL, and the C1 controls.
 const CONTROLS = /[\x00-\x08\x0b-\x1f\x7f-\x9f]/g

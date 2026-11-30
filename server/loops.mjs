@@ -23,7 +23,7 @@ export function createLoops({ sessions, sendPrompt, broadcast, run }) {
   const lastFire = new Map()
   const tails = new Map() // recent output for regex triggers
   const inFlight = new Set() // goal check or prompt under way
-  const pending = new Set() // a prompt sent but not yet typed in: it may be held behind a question
+  const pending = new Set() // a prompt sent and not yet settled: it may be held behind a question
   const deferred = new Map() // trigger that landed in the cooldown or while the user was typing
 
   const keyOf = (loop, s) => `${loop.id}:${s.id}`

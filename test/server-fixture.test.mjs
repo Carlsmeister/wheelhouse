@@ -42,6 +42,7 @@ const LATE_MS = 3000
 // SIGTERM grace, 2 s SIGKILL). Under full-suite load SIGTERM to exit took at most 194 ms, but loaded
 // suites left processes unscheduled for over 1 s, and a 600 ms grace forced the cleanup of a child
 // that was exiting. A test that expects a timeout or forced cleanup shortens only that step's budget.
+// Keep the 30 s startup: the death test's bound (SPOKEN_MS + LATE_MS) must sit below it.
 const setup = (t, allowForced = false) => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'wheelhouse-fixture-test-'))
   let fixture
@@ -164,7 +165,8 @@ test('death after announcement before health fails startup', async (t) => {
   const begin = Date.now()
   await assert.rejects(setup(t).start(childServer('console.log(line)', "process.stderr.write('health probe\\n', () => process.exit(4))")),
     cause(/^startup failed: owned child exited$/, (e) => assert.match(e.message, /exit=4 .*health probe/s)))
-  // Boot within SPOKEN_MS, then death noticed within LATE_MS: 6 s, far below the deadline.
+  // SPOKEN_MS here is a boot allowance, not a budget passed to the fixture. The bound proves
+  // liveness only while it stays below setup's 30 s startup deadline; a 5 s deadline would sit below this bound.
   assert.ok(Date.now() - begin < SPOKEN_MS + LATE_MS)
 })
 

@@ -204,6 +204,8 @@ test('a hand-off carries one console\'s work to another as a prompt', async () =
   const shown = async () => plain(await tail('t-to', 1e6))
   // Probes that queue while A starts land in A's history, which the brief quotes.
   await Promise.all([shellReady(await slowStart(a, 't-from'), 't-from'), shellReady(await slowStart(b, 't-to'), 't-to')])
+  const ran = new Set(plain(await tail('t-from', 1e6)).split(/[\r\n]+/).filter((line) => /^WH_READY_[0-9a-f]{12}$/.test(line)))
+  assert.ok(ran.size >= 6, `the slow start never happened: only ${ran.size} probes queued in t-from, so this test no longer covers a brief that quotes them`)
   a.send(JSON.stringify({ t: 'i', d: 'echo WORK_$((20+3))_DONE\r' }))
   assert.ok(await until(async () => (await tail('t-from')).includes('WORK_23_DONE')))
   const handoff = (body) => api('POST', '/api/handoff', { from: 't-from', to: 't-to', fromName: 'Maya', toName: 'Otto', ...body })

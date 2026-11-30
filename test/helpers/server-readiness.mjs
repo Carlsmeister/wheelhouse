@@ -30,6 +30,8 @@ export async function waitForShell({ ws, id, tail, assertAlive, diagnostics, tim
     try {
       // Until a probe runs, an earlier one may have been dropped: send another, with its own marker.
       // Once one runs, the shell reads its input in order, so the later ones are only queued.
+      // shortcut: a probe lost after one has run is never resent, so the wait ends in the readiness
+      // timeout instead of recovering; resend after a quiet spell if a shell ever drops input once running.
       if (!markers.some((m) => lines.includes(m))) {
         const token = randomBytes(6).toString('hex')
         markers.push(`WH_READY_${token}`)

@@ -19,7 +19,8 @@ Browser tests fail explicitly when Chromium is missing.
 | Architecture rules | Absent: none declared; `tsc` rejects unused locals | None declared |
 
 - **Build before the tests.** The static-serving and path-traversal test skips itself while
-  `dist/index.html` is missing (`test/server.test.mjs:133`).
+  `dist/index.html` is missing (`'serves the built app and refuses path traversal'` in
+  `test/server.test.mjs`).
 - **Run with `NODE_ENV` unset.** Under `NODE_ENV=production`, `npm ci` leaves out the dev
   dependencies and 14 of the 24 tests in `test/server.test.mjs` fail.
 - **A test is named by its file**, `{test}` = `test/url.test.mjs`: Node's own test runner,

@@ -167,9 +167,13 @@ export async function startServerFixture({ root, home, shell = process.env.SHELL
     } catch (e) {
       // A failed attempt still owns its child. Retry only after its confirmed
       // exit and complete capture of the server's exact address-in-use line.
-      await stop()
-      if (a.collision && a.exited && a.code === 1 && !a.signal && attempt < maxAttempts && remaining(deadline)) continue
-      throw fail(`startup failed: ${e.message}`)
+      // Both errors came from fail(); keep each first line so a failed cleanup
+      // is appended to the startup cause instead of replacing it.
+      const cause = e.message.split('\n', 1)[0]
+      const cleanup = await stop().then(() => '', (c) => `; ${c.message.split('\n', 1)[0]}`)
+      // The loop's own bound ends retries; the next attempt rechecks the deadline.
+      if (a.collision && a.exited && a.code === 1 && !a.signal && !cleanup) continue
+      throw fail(`startup failed: ${cause}${cleanup}`)
     }
   }
   throw fail('startup collision attempts exhausted')

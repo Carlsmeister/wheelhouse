@@ -25,6 +25,11 @@ const absent = (pid) => assert.throws(() => process.kill(pid, 0), { code: 'ESRCH
 // The owned child's pid as the fixture reports it. Read from the error, not from the child: under
 // load a child can be reaped before it runs a line.
 const ownedPid = (e) => Number(/pid=(\d+)/.exec(e.message)[1])
+// Every diagnostics block carries attempt= and exit= metadata, so a failure test pins the cause on the
+// message's first line, and proves its path was reached from the captured output or elapsed time.
+const cause = (pattern, check = () => {}) => (e) => { assert.match(e.message.split('\n', 1)[0], pattern); check(e); return true }
+// A budget for a test that expects a timeout after the child spoke: above the 369 ms boot below.
+const SPOKEN_MS = 1000
 // Defaults for a child expected to start and stop cleanly, with load margin: spawn to announcement
 // measured at most 369 ms and SIGTERM to close at most 171 ms, at a load average near 50 on 8 CPUs.
 // A test that expects a timeout or forced cleanup passes its own short budget.
@@ -65,13 +70,14 @@ test('owned exact announcement and health produce a usable fixture', async (t) =
 test('a foreign healthy listener cannot make a silent owned child ready', async (t) => {
   let hits = 0
   const port = await listen(t, (_req, res) => { hits++; res.end('[]') })
-  await assert.rejects(setup(t).start('setInterval(() => {}, 1000)', { reservePort: async () => port, startupMs: 180 }), /announcement|deadline|timed out/)
+  await assert.rejects(setup(t).start('setInterval(() => {}, 1000)', { reservePort: async () => port, startupMs: 180 }), cause(/^startup failed: owned announcement deadline timed out$/))
   assert.equal(hits, 0, 'health must never be requested before owned announcement')
 })
 
 test('a foreign healthy listener plus bind-failing child is rejected', async (t) => {
   const port = await listen(t)
-  await assert.rejects(setup(t).start(childServer(), { reservePort: async () => port, maxAttempts: 1 }), /in use by another program/)
+  await assert.rejects(setup(t).start(childServer(), { reservePort: async () => port, maxAttempts: 1 }),
+    cause(/^startup collision attempts exhausted$/, (e) => assert.match(e.message, /in use by another program/)))
 })
 
 test('a confirmed first-candidate collision retries a distinct endpoint', async (t) => {
@@ -94,16 +100,17 @@ test('a confirmed first-candidate collision retries a distinct endpoint', async 
 test('three confirmed collisions exhaust without a fourth attempt', async (t) => {
   const port = await listen(t)
   let attempts = 0
-  await assert.rejects(setup(t).start(childServer(), { reservePort: async () => { attempts++; return port } }), /collision|attempt/)
+  await assert.rejects(setup(t).start(childServer(), { reservePort: async () => { attempts++; return port } }), cause(/^startup collision attempts exhausted$/))
   assert.equal(attempts, 3)
 })
 
-for (const [name, source, options] of [
-  ['unrelated early exit', "console.error('unrelated failure'); process.exit(7)", {}],
-  ['spawn error', '', { command: '/does/not/exist/wheelhouse-node' }],
+for (const [name, source, options, expected] of [
+  ['unrelated early exit', "process.stderr.write('unrelated failure\\n', () => process.exit(7))", {}, /^startup failed: owned child exited$/],
+  ['spawn error', '', { command: '/does/not/exist/wheelhouse-node' }, /^startup failed: spawn error: .*ENOENT$/],
 ]) test(`${name} does not retry`, async (t) => {
   let count = 0
-  await assert.rejects(setup(t).start(source, { reservePort: async () => { count++; return 12345 }, ...options }), /exit|spawn|ENOENT/)
+  await assert.rejects(setup(t).start(source, { reservePort: async () => { count++; return 12345 }, ...options }),
+    cause(expected, (e) => { if (!options.command) assert.match(e.message, /exit=7 .*unrelated failure/s) }))
   assert.equal(count, 1)
 })
 
@@ -120,32 +127,37 @@ for (const [name, announcement] of [
   ['prefix', "console.log('prefix ' + line)"],
   ['partial line', 'process.stdout.write(line)'],
 ]) test(`${name} is not an owned listen announcement`, async (t) => {
-  await assert.rejects(setup(t).start(childServer(announcement), { startupMs: 180 }), /announcement|deadline|timed out/)
+  // The child must have printed its near-miss, or a slow boot would pass on the deadline alone.
+  await assert.rejects(setup(t).start(childServer(announcement), { startupMs: SPOKEN_MS }),
+    cause(/^startup failed: owned announcement deadline timed out$/, (e) => assert.match(e.message, /stdout:\n.*Wheelhouse server on http/)))
 })
 
 test('an overflowing partial line fails rather than manufacturing an announcement', async (t) => {
-  await assert.rejects(setup(t).start(childServer("process.stdout.write('x'.repeat(70000) + line + '\\n')")), /overflow|line.*limit/)
+  await assert.rejects(setup(t).start(childServer("process.stdout.write('x'.repeat(70000) + line + '\\n')")),
+    cause(/^startup failed: startup output line limit overflow$/))
 })
 
 test('death after announcement before health fails startup', async (t) => {
-  await assert.rejects(setup(t).start("console.log('Wheelhouse server on http://127.0.0.1:' + process.env.PORT); process.exit(4)"), /exit/)
+  // The child dies on the first health probe, so the health loop alone must notice, well before
+  // the 5 s startup budget; a loop that ignores liveness reports the deadline instead.
+  const begin = Date.now()
+  await assert.rejects(setup(t).start(childServer('console.log(line)', "process.stderr.write('health probe\\n', () => process.exit(4))")),
+    cause(/^startup failed: owned child exited$/, (e) => assert.match(e.message, /exit=4 .*health probe/s)))
+  assert.ok(Date.now() - begin < 2500)
 })
 
 test('silent owned child startup is bounded and reaped', async (t) => {
   const begin = Date.now()
   let pid
-  await assert.rejects(setup(t).start('setInterval(() => {}, 1000)', { startupMs: 180 }), (e) => {
-    assert.match(e.message, /announcement|deadline|timed out/)
-    pid = ownedPid(e)
-    return true
-  })
+  await assert.rejects(setup(t).start('setInterval(() => {}, 1000)', { startupMs: 180 }),
+    cause(/^startup failed: owned announcement deadline timed out$/, (e) => { pid = ownedPid(e) }))
   assert.ok(Date.now() - begin < 1600)
   absent(pid)
 })
 
 test('a hung port reservation is included in the startup deadline', async (t) => {
   const begin = Date.now()
-  await assert.rejects(setup(t).start('', { reservePort: () => new Promise(() => {}), startupMs: 80 }), /deadline|timed out/)
+  await assert.rejects(setup(t).start('', { reservePort: () => new Promise(() => {}), startupMs: 80 }), cause(/^port reservation timed out$/))
   assert.ok(Date.now() - begin < 800)
 })
 
@@ -154,8 +166,9 @@ for (const [name, handler] of [
   ['stalled HTTP body', "res.writeHead(200); res.write('[')"],
 ]) test(`${name} is bounded during startup`, async (t) => {
   const begin = Date.now()
-  await assert.rejects(setup(t).start(childServer('console.log(line)', handler), { startupMs: 180 }), /deadline|timed out|HTTP/)
-  assert.ok(Date.now() - begin < 1600)
+  await assert.rejects(setup(t).start(childServer('console.log(line)', "process.stderr.write('health probe\\n');" + handler), { startupMs: SPOKEN_MS }),
+    cause(/^startup failed: HTTP health startup deadline timed out$/, (e) => assert.match(e.message, /health probe/)))
+  assert.ok(Date.now() - begin < SPOKEN_MS + 1400)
 })
 
 test('fixture requests bound complete response-body consumption and preserve raw headers', async (t) => {
@@ -198,11 +211,9 @@ test('partial startup with forced cleanup reports retained HOME and confirmed ow
   let pid
   // sh ignores SIGTERM within milliseconds; a node child under load can still be booting at the
   // 180 ms deadline, and then dies to SIGTERM with no forced cleanup to test. exec keeps the pid.
-  await assert.rejects(start(undefined, { command: '/bin/sh', args: ['-c', "trap '' TERM; exec sleep 1000"], startupMs: 180, stopMs: 80 }), (e) => {
-    assert.match(e.message, /cleanup failed; HOME retained.*forced SIGKILL/s)
-    pid = ownedPid(e)
-    return true
-  })
+  // The startup cause leads; the failed cleanup is appended to it, never in its place.
+  await assert.rejects(start(undefined, { command: '/bin/sh', args: ['-c', "trap '' TERM; exec sleep 1000"], startupMs: 180, stopMs: 80 }),
+    cause(/^startup failed: owned announcement deadline timed out; cleanup failed; HOME retained: forced SIGKILL/, (e) => { pid = ownedPid(e) }))
   assert.ok(fs.existsSync(home), 'failed cleanup must preserve the synthetic state')
   absent(pid)
   // This controlled child has no descendants, so the test can explicitly remove its own state.
@@ -211,9 +222,9 @@ test('partial startup with forced cleanup reports retained HOME and confirmed ow
 
 test('a prefixed collision diagnostic does not authorize a retry', async (t) => {
   let attempts = 0
-  await assert.rejects(setup(t).start("console.error('prefix port ' + process.env.PORT + ' is in use by another program'); process.exit(1)", {
+  await assert.rejects(setup(t).start("process.stderr.write('prefix port ' + process.env.PORT + ' is in use by another program\\n', () => process.exit(1))", {
     reservePort: async () => { attempts++; return 12345 },
-  }), /exit/)
+  }), cause(/^startup failed: owned child exited$/, (e) => assert.match(e.message, /exit=1 .*stderr:\nprefix port 12345 is in use/s)))
   assert.equal(attempts, 1)
 })
 

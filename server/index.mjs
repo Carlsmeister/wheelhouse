@@ -420,7 +420,13 @@ const INPUT_LINES = 8
 const stillTyped = (s, text) =>
   new Promise((resolve) => s.screen.write('', () => resolve(screenOf(s.screen).split('\n').slice(-INPUT_LINES).join('\n').includes(text.trim().slice(0, 20)))))
 
-function sendPrompt(s, text) {
+// Removed from prompt text: the C0 controls but newline and tab, DEL, and the C1 controls.
+const CONTROLS = /[\x00-\x08\x0b-\x1f\x7f-\x9f]/g
+
+function sendPrompt(s, raw) {
+  if (s.agent.cmd === '') throw new Error('This console is a plain shell: it would run the text as commands. Send it to an agent console.')
+  const text = raw.replace(CONTROLS, '')
+  if (!text) throw new Error('The prompt is empty once control characters are removed.')
   const busy = s.status === 'working' // a busy Claude queues the prompt: no hook until it gets to it
   s.queue = (s.queue || Promise.resolve()).then(async () => {
     const taken = s.submits || 0
@@ -428,9 +434,10 @@ function sendPrompt(s, text) {
     await sleep(120)
     writeTo(s, '\r')
     await sleep(150)
-    if (!s.agent.hooks || busy || text.includes('\n')) return // a pasted block shows as "[Pasted text]", not as itself
+    if (!s.agent.hooks || busy || text.includes('\n')) return true // a pasted block shows as "[Pasted text]", not as itself
     await sleep(SUBMIT_WAIT_MS)
     if (sessions.get(s.id) === s && (s.submits || 0) === taken && !s.ask && (await stillTyped(s, text))) writeTo(s, '\r')
+    return true
   })
   return s.queue
 }
@@ -935,7 +942,12 @@ const server = http.createServer(async (req, res) => {
         broadcast({ type: 'handoff', from: from.id, to: to.id, state: 'failed' })
         return json(res, 409, { error: `${toName} stopped before the hand-off arrived` })
       }
-      sendPrompt(to, linkMessage(mode, { fromName, brief, reply: needsBrief ? '' : said(), role: typeof body.role === 'string' ? body.role : '' }))
+      try {
+        sendPrompt(to, linkMessage(mode, { fromName, brief, reply: needsBrief ? '' : said(), role: typeof body.role === 'string' ? body.role : '' }))
+      } catch (e) {
+        broadcast({ type: 'handoff', from: from.id, to: to.id, state: 'failed' })
+        return json(res, 400, { error: e.message })
+      }
       setStatus(to, 'working')
       broadcast({ type: 'handoff', from: from.id, to: to.id, state: 'sent' })
       return json(res, 200, { ok: true, sent: true })
@@ -952,7 +964,11 @@ const server = http.createServer(async (req, res) => {
       const body = JSON.parse((await readBody(req, 1024 * 1024)) || '{}')
       if (action === 'input') {
         if (body.prompt) {
-          sendPrompt(s, String(body.prompt))
+          try {
+            sendPrompt(s, String(body.prompt))
+          } catch (e) {
+            return json(res, 400, { error: e.message })
+          }
           setStatus(s, 'working') // not idle: that would let an idle loop type over this prompt
         } else {
           writeTo(s, String(body.data ?? ''))

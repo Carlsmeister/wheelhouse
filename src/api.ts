@@ -95,6 +95,7 @@ export type Loop = {
   finishedReason?: string
   background?: boolean // false: pauses while its consoles are on a workspace tab out of view
   nextAt?: number // next scheduled round
+  note?: string // why the loop skips some of its consoles
 }
 
 export const api = {

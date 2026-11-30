@@ -93,8 +93,13 @@ export function createLoops({ sessions, sendPrompt, broadcast, run }) {
       // The goal check can take minutes: the loop may be gone and the consoles may have moved on.
       if (loops.get(loop.id) !== loop || !loop.active) return
       if (met) return finish(loop, 'goal met')
-      const live = list.filter((s) => sessions.get(s.id) === s && !s.paused && (now || loop.trigger?.type !== 'idle' || settled(s)))
-      if (!live.length) return // nothing was sent, so this does not count as a run
+      const skipsShell = list.some((s) => !s.agent.cmd)
+      if (skipsShell) loop.note = 'Skips plain shells: they would run the instruction as commands.'
+      const live = list.filter((s) => sessions.get(s.id) === s && s.agent.cmd && !s.paused && (now || loop.trigger?.type !== 'idle' || settled(s)))
+      if (!live.length) {
+        if (skipsShell) publish() // the board shows the note even though nothing was sent
+        return // nothing was sent, so this does not count as a run
+      }
       for (const s of live) {
         lastFire.set(keyOf(loop, s), Date.now())
         tails.delete(keyOf(loop, s))

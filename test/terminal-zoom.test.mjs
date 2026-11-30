@@ -11,6 +11,11 @@ let server, browser, context, page, cacheDir
 const deniedRequests = new Map()
 const root = fileURLToPath(new URL('..', import.meta.url))
 const text = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'
+// Cold loads wait on Vite's dependency bundling and first transforms. With one CPU-burning worker
+// per logical CPU under the full suite (8-CPU M2, 8 runs), setup navigation took up to 11.4 s and
+// CodeStudio's lazy load up to 3.5 s, once over 5 s. 30 s keeps 2.5x margin over the slowest.
+// Fixture readiness peaked at 2.1 s and keeps the 5 s default.
+const coldLoadTimeout = 30_000
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 const fixture = (fn, arg) => page.evaluate(({ source, arg }) => {
   const f = window.terminalZoomFixture
@@ -83,7 +88,7 @@ before(async () => {
     page = await context.newPage()
     page.setDefaultTimeout(5000)
     await page.addInitScript(() => document.addEventListener('mousedown', event => { window.lastFixturePointer = { x: event.clientX, y: event.clientY } }, true))
-    await page.goto(origin + '/test/fixtures/terminal-zoom/')
+    await page.goto(origin + '/test/fixtures/terminal-zoom/', { timeout: coldLoadTimeout })
     await page.waitForFunction(async () => window.terminalZoomFixture && await window.terminalZoomFixture.ready())
   } catch (error) { await context?.close(); await browser?.close(); await server?.close(); if (cacheDir) await rm(cacheDir, { recursive: true, force: true }); throw error }
 })
@@ -102,7 +107,7 @@ test('BoardScreen routes native double-clicks without stealing editable selectio
     await restrictFixtureRequests(isolated, origin)
     page = await isolated.newPage()
     page.setDefaultTimeout(5000)
-    await page.goto(origin + '/test/fixtures/terminal-zoom/?routing')
+    await page.goto(origin + '/test/fixtures/terminal-zoom/?routing', { timeout: coldLoadTimeout })
     await page.waitForFunction(async () => window.terminalZoomFixture && await window.terminalZoomFixture.ready())
     const prepare = async zoom => {
       await fixture(f => f.resize(640, 420))
@@ -174,7 +179,7 @@ test('BoardScreen routes native double-clicks without stealing editable selectio
     await t.test('CodeView editor retains native selection and editing', async () => {
       await prepare(.5)
       await fixture(f => f.openCode())
-      await page.locator('.ft-row', { hasText: 'fixture.ts' }).click()
+      await page.locator('.ft-row', { hasText: 'fixture.ts' }).click({ timeout: coldLoadTimeout })
       const word = page.locator('.cm-line').filter({ hasText: 'syntheticWord' })
       await word.dblclick({ position: { x: 75, y: 8 } })
       assert.equal(await page.evaluate(() => getSelection()?.toString()), 'syntheticWord')

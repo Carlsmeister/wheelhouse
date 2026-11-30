@@ -1328,6 +1328,8 @@ function attachPty(ws, q) {
       s.pty.write(m.d)
       s.lastInputAt = Date.now()
       if (s.status === 'done') setStatus(s, 'idle')
+      // Claude fires no hook when its question is answered or escaped in the terminal; its hooks set the next status.
+      else if (s.status === 'needs' && s.agent.hooks && (m.d.includes('\r') || m.d === '\x1b')) setStatus(s, 'idle')
     } else if (m.t === 'r') {
       const c = dim(m.cols, 500, 0)
       const r = dim(m.rows, 300, 0)

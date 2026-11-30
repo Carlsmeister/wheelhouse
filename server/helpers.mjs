@@ -40,8 +40,8 @@ export function createHelpers({ sessions, spawn, sendPrompt, setStatus, broadcas
       name: 'create_helper',
       description:
         "Create a helper: a new coding agent console that appears on the user's board next to you and starts on the task " +
-        'right away. It does not see your conversation, so the task must say everything it needs. Returns at once; ' +
-        'call wait_for_helpers for its answer.',
+        'right away. It does not see your conversation, so the task must say everything it needs. Returns once the task ' +
+        "is typed in, which waits while the helper's console shows the user a question; call wait_for_helpers for its answer.",
       inputSchema: {
         type: 'object',
         properties: {
@@ -123,11 +123,12 @@ export function createHelpers({ sessions, spawn, sendPrompt, setStatus, broadcas
       broadcast({ type: 'helper', parent: lead.id, id, name, agent, role, cwd: h.cwd, yolo: !!lead.yolo })
       await ready(h)
       if (sessions.get(id) !== h) throw new Error(`${name} exited while starting: ${lastWords(h).slice(-300)}`)
-      await sendPrompt(
+      const typed = await sendPrompt(
         h,
         `You are ${name}, a helper on a team.${role ? ` Your role: ${role}` : ''}\n\n${task}\n\n` +
           'When you are done, end with a short summary of what you did and found: it goes back to your lead.',
       )
+      if (!typed) throw new Error(`${name} did not get its task: it exited or a question came up first.`)
       setStatus(h, 'working')
       return `${name} is on the board and working on it. Call wait_for_helpers to get its answer.`
     }
@@ -135,8 +136,8 @@ export function createHelpers({ sessions, spawn, sendPrompt, setStatus, broadcas
       const name = String(args.name)
       const h = sessions.get(helperId(lead, name))
       if (!h) throw new Error(`${name} has exited`)
-      if (h.status === 'needs') throw new Error(`${name} is waiting for the user to answer a question on the board; typing now would answer it for them.`)
-      await sendPrompt(h, String(args.text || ''))
+      if (h.status === 'needs') throw new Error(`${name} is waiting for the user to answer a question on the board; message it again once they have.`)
+      if (!(await sendPrompt(h, String(args.text || '')))) throw new Error(`${name} did not get the message: it exited or a question came up first.`)
       setStatus(h, 'working')
       return `Sent to ${name}.`
     }

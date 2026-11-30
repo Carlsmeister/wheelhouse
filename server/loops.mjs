@@ -23,6 +23,7 @@ export function createLoops({ sessions, sendPrompt, broadcast, run }) {
   const lastFire = new Map()
   const tails = new Map() // recent output for regex triggers
   const inFlight = new Set() // goal check or prompt under way
+  const pending = new Set() // a prompt sent but not yet typed in: it may be held behind a question
   const deferred = new Map() // trigger that landed in the cooldown or while the user was typing
 
   const keyOf = (loop, s) => `${loop.id}:${s.id}`
@@ -95,15 +96,18 @@ export function createLoops({ sessions, sendPrompt, broadcast, run }) {
       if (met) return finish(loop, 'goal met')
       const skipsShell = list.some((s) => !s.agent.cmd)
       if (skipsShell) loop.note = 'Skips plain shells: they would run the instruction as commands.'
-      const live = list.filter((s) => sessions.get(s.id) === s && s.agent.cmd && !s.paused && (now || loop.trigger?.type !== 'idle' || settled(s)))
+      const live = list.filter((s) => sessions.get(s.id) === s && s.agent.cmd && !s.paused && !pending.has(keyOf(loop, s)) && (now || loop.trigger?.type !== 'idle' || settled(s)))
       if (!live.length) {
         if (skipsShell) publish() // the board shows the note even though nothing was sent
         return // nothing was sent, so this does not count as a run
       }
       for (const s of live) {
-        lastFire.set(keyOf(loop, s), Date.now())
-        tails.delete(keyOf(loop, s))
-        sendPrompt(s, loop.instruction)
+        const key = keyOf(loop, s)
+        lastFire.set(key, Date.now())
+        tails.delete(key)
+        const sent = sendPrompt(s, loop.instruction) // added to pending after: a refused prompt throws first
+        pending.add(key)
+        sent.finally(() => pending.delete(key))
       }
       loop.runs = (loop.runs || 0) + 1
       loop.lastRunAt = Date.now()

@@ -330,11 +330,13 @@ function spawnSession({ id, agentId, cwd, cols, rows, sessionId, resume, yolo, l
     // A repaint after a resize is not activity: it would flip status and re-match output triggers.
     if (Date.now() < s.quietUntil) return
     loops.onOutput(s, d)
-    // Agents without hooks: status from output activity.
+    // Agents without hooks: status from output activity. A question on screen stays `needs` while it
+    // is redrawn, and until it is answered.
     if (!agent.hooks) {
-      setStatus(s, 'working')
+      if (!s.ask) setStatus(s, 'working')
       clearTimeout(s.idleTimer)
-      s.idleTimer = setTimeout(() => setStatus(s, 'idle'), 2500)
+      const settle = () => (s.ask ? (s.idleTimer = setTimeout(settle, 2500)) : setStatus(s, 'idle'))
+      s.idleTimer = setTimeout(settle, 2500)
     }
   })
   p.onExit(({ exitCode }) => {
@@ -423,15 +425,37 @@ const stillTyped = (s, text) =>
 // Removed from prompt text: the C0 controls but newline and tab, DEL, and the C1 controls.
 const CONTROLS = /[\x00-\x08\x0b-\x1f\x7f-\x9f]/g
 
+// A prompt typed over a question would answer it: it waits until the question is answered or gone.
+const HOLD_POLL_MS = 250
+const asking = (s) => !!s.ask || s.status === 'needs'
+// What the screen shows right now, before the 150 ms ask timer publishes it. A menu answered on the
+// board but left on screen does not count.
+const questionOnScreen = async (s) => {
+  const ask = await readScreen(s)
+  return !!ask && ask.id !== s.answered
+}
+
+// Resolves true once the Return went in, false when the prompt was dropped: its console exited,
+// or a question came up after the text was typed. It never rejects, so the prompts behind it still run.
 function sendPrompt(s, raw) {
   if (s.agent.cmd === '') throw new Error('This console is a plain shell: it would run the text as commands. Send it to an agent console.')
   const text = raw.replace(CONTROLS, '')
   if (!text) throw new Error('The prompt is empty once control characters are removed.')
-  const busy = s.status === 'working' // a busy Claude queues the prompt: no hook until it gets to it
+  // A busy Claude queues the prompt: no hook until it gets to it. Read at the call, since the routes
+  // set `working` right after this returns, and again only after a wait.
+  let busy = s.status === 'working'
   s.queue = (s.queue || Promise.resolve()).then(async () => {
+    let waited = false
+    while (sessions.get(s.id) === s && (asking(s) || (await questionOnScreen(s)))) {
+      waited = true
+      await sleep(HOLD_POLL_MS)
+    }
+    if (sessions.get(s.id) !== s) return false
+    if (waited) busy = s.status === 'working'
     const taken = s.submits || 0
     writeTo(s, text.includes('\n') ? `\x1b[200~${text}\x1b[201~` : text)
     await sleep(120)
+    if (sessions.get(s.id) !== s || asking(s) || (await questionOnScreen(s))) return false
     writeTo(s, '\r')
     await sleep(150)
     if (!s.agent.hooks || busy || text.includes('\n')) return true // a pasted block shows as "[Pasted text]", not as itself
@@ -948,7 +972,7 @@ const server = http.createServer(async (req, res) => {
         broadcast({ type: 'handoff', from: from.id, to: to.id, state: 'failed' })
         return json(res, 400, { error: e.message })
       }
-      setStatus(to, 'working')
+      if (!asking(to)) setStatus(to, 'working') // a held prompt leaves `needs` standing
       broadcast({ type: 'handoff', from: from.id, to: to.id, state: 'sent' })
       return json(res, 200, { ok: true, sent: true })
     }
@@ -969,7 +993,7 @@ const server = http.createServer(async (req, res) => {
           } catch (e) {
             return json(res, 400, { error: e.message })
           }
-          setStatus(s, 'working') // not idle: that would let an idle loop type over this prompt
+          if (!asking(s)) setStatus(s, 'working') // not idle: that would let an idle loop type over this prompt
         } else {
           writeTo(s, String(body.data ?? ''))
           if (s.status === 'done') setStatus(s, 'idle')

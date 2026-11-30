@@ -27,7 +27,8 @@ const absent = (pid) => assert.throws(() => process.kill(pid, 0), { code: 'ESRCH
 const ownedPid = (e) => Number(/pid=(\d+)/.exec(e.message)[1])
 // Every diagnostics block carries attempt= and exit= metadata, so a failure test pins the cause on the
 // message's first line, and proves its path was reached from the captured output or elapsed time.
-const cause = (pattern, check = () => {}) => (e) => { assert.match(e.message.split('\n', 1)[0], pattern); check(e); return true }
+// A mismatch prints the whole message, so pid, exit and the child's output show why.
+const cause = (pattern, check = () => {}) => (e) => { assert.match(e.message.split('\n', 1)[0], pattern, `unexpected startup cause:\n${e.message}`); check(e); return true }
 // A budget for a test that expects a timeout after the child spoke: above the 369 ms boot below.
 const SPOKEN_MS = 1000
 // Defaults for a child expected to start and stop cleanly, with load margin: spawn to announcement

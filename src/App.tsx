@@ -11,6 +11,7 @@ export function App() {
   const active = useStore((s) => s.active)
   const toast = useStore((s) => s.toast)
   const linkDown = useStore((s) => s.linkDown)
+  const newerBoard = useStore((s) => s.newerBoard)
   const toastAction = useStore((s) => s.toastAction)
   const themeMode = useStore((s) => s.settings.theme)
 
@@ -20,7 +21,16 @@ export function App() {
     if (ready) setThemeMode(themeMode)
   }, [ready, themeMode])
 
-  if (!ready) return <div className="home" />
+  if (!ready)
+    return (
+      <div className="home">
+        {newerBoard && (
+          <div className="toast" role="alert">
+            This board was saved by a newer Wheelhouse. Update to open it.
+          </div>
+        )}
+      </div>
+    )
   return (
     <>
       {active ? <BoardScreen key={active} /> : <Home />}

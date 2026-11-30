@@ -1,7 +1,7 @@
 // Board file schema (src/boardfile.ts runs as-is under Node's TypeScript type stripping).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { BOARD_VERSION, migrate } from '../src/boardfile.ts'
+import { BOARD_VERSION, isNewerBoard, migrate } from '../src/boardfile.ts'
 
 const INITIAL = {
   projects: [],
@@ -100,4 +100,21 @@ test('a top-level value of the wrong kind loads as the initial value', () => {
 test('a reply that is not an object loads as the initial board', () => {
   for (const initial of [INITIAL, BOARD])
     for (const saved of [null, [], 'board', 1]) assert.deepEqual(migrate(saved, initial), initial, JSON.stringify(saved))
+})
+
+test('a board from a newer build is refused; a current, older or unversioned board is accepted', () => {
+  assert.equal(isNewerBoard({ ...BOARD, version: BOARD_VERSION + 1 }), true)
+  assert.equal(isNewerBoard({ ...BOARD, version: BOARD_VERSION }), false)
+  assert.equal(isNewerBoard({ ...BOARD, version: BOARD_VERSION - 1 }), false)
+  assert.equal(isNewerBoard(BOARD), false)
+})
+
+test('only a number above this build counts as newer', () => {
+  assert.equal(isNewerBoard({ ...BOARD, version: BOARD_VERSION + 0.5 }), true)
+  for (const version of [String(BOARD_VERSION + 1), null, true, [BOARD_VERSION + 1], { major: BOARD_VERSION + 1 }])
+    assert.equal(isNewerBoard({ ...BOARD, version }), false, JSON.stringify(version))
+})
+
+test('a reply that is not an object is never refused', () => {
+  for (const saved of [null, [], 'board', BOARD_VERSION + 1]) assert.equal(isNewerBoard(saved), false, JSON.stringify(saved))
 })

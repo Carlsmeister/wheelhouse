@@ -34,6 +34,10 @@ const cause = (pattern, check = () => {}) => (e) => { assert.match(e.message.spl
 // process unscheduled for over 1 s, and 1 s budgets failed with the stub still silent. 3 s covers a
 // 1.5 s stall twice over.
 const SPOKEN_MS = 3000
+// Slack on an elapsed-time bound, for a test process or child left unscheduled. Loaded suites ran
+// single steps about 1 s late (a 1 s deadline reported at 1953 ms, an 80 ms grace at 925 ms); 3 s
+// is twice a 1.5 s stall. Each bound plus this slack stays below the default it must rule out.
+const LATE_MS = 3000
 // A child expected to start and stop cleanly gets the fixture's own budgets (30 s startup, 5 s
 // SIGTERM grace, 2 s SIGKILL). Under full-suite load SIGTERM to exit took at most 194 ms, but loaded
 // suites left processes unscheduled for over 1 s, and a 600 ms grace forced the cleanup of a child
@@ -147,7 +151,7 @@ test('an overflowing stderr line after startup does not fail later requests', as
   // Proceed only once the fixture has read past the line limit; the line ends without a newline.
   await f.request('GET', '/spew')
   for (const begin = Date.now(); !f.diagnostics().includes('stderr [truncated]');) {
-    assert.ok(Date.now() - begin < 2000, 'the long stderr line never reached the fixture')
+    assert.ok(Date.now() - begin < LATE_MS, 'the long stderr line never reached the fixture')
     await new Promise((r) => setTimeout(r, 10))
   }
   assert.deepEqual(await (await f.request('GET', '/api/sessions')).json(), [])
@@ -160,7 +164,8 @@ test('death after announcement before health fails startup', async (t) => {
   const begin = Date.now()
   await assert.rejects(setup(t).start(childServer('console.log(line)', "process.stderr.write('health probe\\n', () => process.exit(4))")),
     cause(/^startup failed: owned child exited$/, (e) => assert.match(e.message, /exit=4 .*health probe/s)))
-  assert.ok(Date.now() - begin < 2500)
+  // Boot within SPOKEN_MS, then death noticed within LATE_MS: 6 s, far below the deadline.
+  assert.ok(Date.now() - begin < SPOKEN_MS + LATE_MS)
 })
 
 test('silent owned child startup is bounded and reaped', async (t) => {
@@ -168,14 +173,14 @@ test('silent owned child startup is bounded and reaped', async (t) => {
   let pid
   await assert.rejects(setup(t).start('setInterval(() => {}, 1000)', { startupMs: 180 }),
     cause(/^startup failed: owned announcement deadline timed out$/, (e) => { pid = ownedPid(e) }))
-  assert.ok(Date.now() - begin < 1600)
+  assert.ok(Date.now() - begin < 180 + LATE_MS)
   absent(pid)
 })
 
 test('a hung port reservation is included in the startup deadline', async (t) => {
   const begin = Date.now()
   await assert.rejects(setup(t).start('', { reservePort: () => new Promise(() => {}), startupMs: 80 }), cause(/^port reservation timed out$/))
-  assert.ok(Date.now() - begin < 800)
+  assert.ok(Date.now() - begin < 80 + LATE_MS)
 })
 
 for (const [name, handler] of [
@@ -185,7 +190,8 @@ for (const [name, handler] of [
   const begin = Date.now()
   await assert.rejects(setup(t).start(childServer('console.log(line)', "process.stderr.write('health probe\\n');" + handler), { startupMs: SPOKEN_MS }),
     cause(/^startup failed: HTTP health startup deadline timed out$/, (e) => assert.match(e.message, /health probe/)))
-  assert.ok(Date.now() - begin < SPOKEN_MS + 1400)
+  // A probe bounded only by the 10 s ordinary request budget would overrun this.
+  assert.ok(Date.now() - begin < SPOKEN_MS + LATE_MS)
 })
 
 test('fixture requests bound complete response-body consumption and preserve raw headers', async (t) => {
@@ -196,7 +202,7 @@ test('fixture requests bound complete response-body consumption and preserve raw
   assert.deepEqual(await (await f.request('GET', '/', undefined, { 'sec-fetch-site': 'cross-site' })).json(), { site: 'cross-site' })
   const begin = Date.now()
   await assert.rejects(f.request('GET', '/stall', undefined, {}, 1000), /timed out|deadline/)
-  assert.ok(Date.now() - begin < 1800)
+  assert.ok(Date.now() - begin < 1000 + LATE_MS, 'the explicit 1 s budget, not the 10 s default, must end the stall')
 })
 
 test('an explicit request budget permits an existing blocking MCP-style response', async (t) => {
@@ -220,7 +226,7 @@ test('forced shutdown is bounded and rejects even after SIGKILL confirms exit', 
   const begin = Date.now()
   // Only the confirmed path: a SIGKILL whose exit was never observed reports `SIGKILL exit timed out`.
   await assert.rejects(f.stop(), /forced SIGKILL cleanup/)
-  assert.ok(Date.now() - begin < 1200)
+  assert.ok(Date.now() - begin < 80 + LATE_MS, 'the 80 ms grace, not the 5 s default, must end SIGTERM')
   absent(f.pid)
   await assert.rejects(f.stop(), /forced|SIGKILL/)
 })

@@ -46,10 +46,12 @@ for (const [name, d] of [['Esc', '\x1b'], ['Return', '\r']]) {
     const id = `c-${name.toLowerCase()}`
     const text = `AFTER_${name.toUpperCase()}`
     const ws = await claudeAtNeeds(id)
+    assert.equal((await prompt(id, text)).status, 200)
+    assert.ok(await board.until(async () => (await sessionOf(id)).held === true, 2000), 'the prompt was never held')
+    assert.ok(!board.received(id).includes(text), 'the prompt went in over the question status')
     key(ws, d)
     assert.ok(await board.until(async () => (await sessionOf(id)).status !== 'needs', 2000), 'the status stayed at needs')
-    assert.equal((await prompt(id, text)).status, 200)
-    // The prompt first waits out the pause after the user's keystroke.
+    // The held prompt first waits out the pause after the user's keystroke.
     assert.ok(await board.until(() => board.received(id).includes(`${text}\r`), 12000), 'the prompt stayed held')
     await close(id, ws)
   })

@@ -29,8 +29,11 @@ const ownedPid = (e) => Number(/pid=(\d+)/.exec(e.message)[1])
 // message's first line, and proves its path was reached from the captured output or elapsed time.
 // A mismatch prints the whole message, so pid, exit and the child's output show why.
 const cause = (pattern, check = () => {}) => (e) => { assert.match(e.message.split('\n', 1)[0], pattern, `unexpected startup cause:\n${e.message}`); check(e); return true }
-// A budget for a test that expects a timeout after the child spoke: above the 369 ms boot below.
-const SPOKEN_MS = 1000
+// A budget for a test that expects a timeout after the child spoke or armed itself. It must outlast
+// the stub's own boot: at most 154 ms measured under full-suite load, but loaded suites also left a
+// process unscheduled for over 1 s, and 1 s budgets failed with the stub still silent. 3 s covers a
+// 1.5 s stall twice over.
+const SPOKEN_MS = 3000
 // Defaults for a child expected to start and stop cleanly, with load margin: spawn to announcement
 // measured at most 369 ms and SIGTERM to close at most 171 ms, at a load average near 50 on 8 CPUs.
 // A test that expects a timeout or forced cleanup passes its own short budget.
@@ -222,10 +225,11 @@ test('forced shutdown is bounded and rejects even after SIGKILL confirms exit', 
 test('partial startup with forced cleanup reports retained HOME and confirmed owned exit', async (t) => {
   const { home, start } = setup(t)
   let pid
-  // sh ignores SIGTERM within milliseconds; a node child under load can still be booting at the
-  // 180 ms deadline, and then dies to SIGTERM with no forced cleanup to test. exec keeps the pid.
+  // sh ignores SIGTERM within milliseconds (at most 29 ms measured under load), but a stalled sh can
+  // still be unarmed at a short deadline and then dies to SIGTERM with no forced cleanup to test, as
+  // at 180 ms in a concurrent run. SPOKEN_MS outlasts that. exec keeps the pid.
   // The startup cause leads; the failed cleanup is appended to it, never in its place.
-  await assert.rejects(start(undefined, { command: '/bin/sh', args: ['-c', "trap '' TERM; exec sleep 1000"], startupMs: 180, stopMs: 80 }),
+  await assert.rejects(start(undefined, { command: '/bin/sh', args: ['-c', "trap '' TERM; exec sleep 1000"], startupMs: SPOKEN_MS, stopMs: 80 }),
     cause(/^startup failed: owned announcement deadline timed out; cleanup failed; HOME retained: forced SIGKILL/, (e) => { pid = ownedPid(e) }))
   assert.ok(fs.existsSync(home), 'failed cleanup must preserve the synthetic state')
   absent(pid)

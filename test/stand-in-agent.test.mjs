@@ -23,6 +23,6 @@ test('the stand-in starts as an agent console, records what it receives and asks
   const askId = parseAsk(MENU).id
   assert.ok(await board.until(async () => { const s = (await board.sessions()).find((x) => x.id === 't-proof'); return s.ask?.id === askId && s.status === 'needs' }), 'the server never saw the question')
   assert.equal((await board.api('POST', '/api/pty/t-proof/choose', { askId, index: 0 })).status, 200)
-  assert.ok(await board.until(async () => (await board.tail('t-proof')).includes('ANSWERED')))
+  assert.ok(await board.until(async () => (await board.tail('t-proof')).includes('ANSWERED')), 'the stand-in never got the answer')
   await board.api('DELETE', '/api/pty/t-proof'); ws.close()
 })

@@ -199,9 +199,10 @@ test("Claude's sub-agents show on their console while they run", async () => {
 })
 
 test('a hand-off carries one console\'s work to another as a prompt', async () => {
-  const a = await openShell('t-from')
   // The brief quotes up to 2000 characters of A's history: B gets the server's tallest screen.
+  // B opens first: its readiness wait would otherwise let A finish starting before the slow start.
   const b = await openStandIn('t-to', HOME, 300)
+  const a = await openShell('t-from')
   // Probes that queue while A starts land in A's history, which the brief quotes.
   await shellReady(await slowStart(a, 't-from'), 't-from')
   const ran = new Set(plain(await tail('t-from', 1e6)).split(/[\r\n]+/).filter((line) => /^WH_READY_[0-9a-f]{12}$/.test(line)))

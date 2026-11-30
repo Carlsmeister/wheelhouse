@@ -13,6 +13,7 @@ import { readConversation, readTranscript } from '../server/transcript.mjs'
 import { parseAsk } from '../shared/prompts.js'
 import { startServerFixture } from './helpers/server-fixture.mjs'
 import { plain, waitForMenu, waitForShell } from './helpers/server-readiness.mjs'
+import { installStandIn, openConsole, received } from './helpers/stand-in-agent.mjs'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 const HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'vibeboard-test-'))
@@ -36,6 +37,8 @@ const openShell = (id, cwd = HOME, rows = 24) =>
     ws.on('open', () => resolve(ws))
     ws.on('error', reject)
   })
+// An agent console that records every byte it receives: where the tests' prompts land.
+const openStandIn = (id, cwd = HOME, rows = 24) => openConsole(fixture, id, { cwd, rows })
 const tail = async (id, chars = 4000) => (await (await api('POST', `/api/pty/${id}/tail`, { chars })).json()).text
 const shellReady = (ws, id) => waitForShell({ ws, id, tail, assertAlive: fixture.assertAlive, diagnostics: fixture.diagnostics })
 // A slow start, as under load: the console reads nothing until `probes` readiness probes wait in its input.
@@ -50,6 +53,7 @@ before(async () => {
   // Pretend the server was launched from inside a Claude Code session. Consoles run zsh, the Mac's own
   // shell, whatever shell the tests run from: bash 3.2 (CI) cannot take a pasted multi-line brief.
   const SHELL = fs.existsSync('/bin/zsh') ? '/bin/zsh' : process.env.SHELL
+  installStandIn(HOME)
   fixture = await startServerFixture({ root: ROOT, home: HOME, shell: SHELL })
 })
 
@@ -116,11 +120,10 @@ test('an account profile name cannot point outside the profiles folder', async (
 })
 
 test('prompts sent back to back reach the console as separate prompts', async () => {
-  const ws = await openShell('t-queue')
-  await shellReady(ws, 't-queue')
-  await Promise.all([api('POST', '/api/pty/t-queue/input', { prompt: 'echo QA_$((1+1))' }), api('POST', '/api/pty/t-queue/input', { prompt: 'echo QB_$((2+2))' })])
-  assert.ok(await until(async () => /QA_2\s[\s\S]*QB_4/.test(await tail('t-queue'))), 'both prompts should run')
-  assert.ok(!(await tail('t-queue')).includes('QA_2echo'), 'prompts fused into one line')
+  const ws = await openStandIn('t-queue')
+  await Promise.all([api('POST', '/api/pty/t-queue/input', { prompt: 'QA_MARK' }), api('POST', '/api/pty/t-queue/input', { prompt: 'QB_MARK' })])
+  assert.ok(await until(() => received(HOME, 't-queue').includes('QA_MARK\r') && received(HOME, 't-queue').includes('QB_MARK\r')), 'both prompts should arrive')
+  assert.ok(!received(HOME, 't-queue').includes('QA_MARKQB_MARK'), 'prompts fused into one line')
   assert.equal(await status('GET', '/api/pty/t-queue/input', {}), 405, 'a GET never types into a console')
   assert.equal(await status('GET', '/api/pty/t-queue/stop', {}), 405)
   await api('DELETE', '/api/pty/t-queue')
@@ -197,30 +200,26 @@ test("Claude's sub-agents show on their console while they run", async () => {
 
 test('a hand-off carries one console\'s work to another as a prompt', async () => {
   const a = await openShell('t-from')
-  // zsh draws only the last screenful of a pasted block, and redraws it with a code between letters.
-  // The brief quotes up to 2000 characters of A's history: B gets the server's tallest screen, and
-  // its whole buffer is read.
-  const b = await openShell('t-to', HOME, 300)
-  const shown = async () => plain(await tail('t-to', 1e6))
+  // The brief quotes up to 2000 characters of A's history: B gets the server's tallest screen.
+  const b = await openStandIn('t-to', HOME, 300)
   // Probes that queue while A starts land in A's history, which the brief quotes.
-  await Promise.all([shellReady(await slowStart(a, 't-from'), 't-from'), shellReady(await slowStart(b, 't-to'), 't-to')])
+  await shellReady(await slowStart(a, 't-from'), 't-from')
   const ran = new Set(plain(await tail('t-from', 1e6)).split(/[\r\n]+/).filter((line) => /^WH_READY_[0-9a-f]{12}$/.test(line)))
   assert.ok(ran.size >= 6, `the slow start never happened: only ${ran.size} probes queued in t-from, so this test no longer covers a brief that quotes them`)
   a.send(JSON.stringify({ t: 'i', d: 'echo WORK_$((20+3))_DONE\r' }))
   assert.ok(await until(async () => (await tail('t-from')).includes('WORK_23_DONE')))
   const handoff = (body) => api('POST', '/api/handoff', { from: 't-from', to: 't-to', fromName: 'Maya', toName: 'Otto', ...body })
   assert.equal((await handoff({})).status, 200)
-  // The brief arrives as one bracketed paste; the shell echoes it back.
-  // Read as text: a zsh that highlights pasted text puts a colour code between every letter.
-  const arrived = await until(async () => /Hand-off from Maya[\s\S]*WORK_23_DONE/.test(await shown()))
-  assert.ok(arrived, `brief never reached the next console. It shows: ${JSON.stringify(plain(await tail('t-to')).slice(-500))}`)
+  // The brief arrives as one bracketed paste; B records it as it was typed.
+  const arrived = await until(() => /Hand-off from Maya[\s\S]*WORK_23_DONE/.test(received(HOME, 't-to')))
+  assert.ok(arrived, `brief never reached the next console. It received: ${JSON.stringify(received(HOME, 't-to').slice(-500))}`)
   assert.equal((await (await handoff({})).json()).duplicate, true, 'a second tab firing the same hand-off is ignored')
   assert.equal((await handoff({ to: 'nope', toName: 'Ghost' })).status, 409)
   // Other kinds of wire: a condition that does not match sends nothing, one that matches does;
   // forwarding sends what A said word for word; a reviewer that approved sends no feedback back.
   assert.equal((await (await handoff({ mode: 'reply', pattern: 'NOT_THERE' })).json()).sent, false)
   assert.equal((await (await handoff({ mode: 'reply', pattern: 'work_23' })).json()).sent, true)
-  assert.ok(await until(async () => /Maya just replied:[\s\S]*WORK_23_DONE/.test(await shown())), 'forwarded reply never arrived')
+  assert.ok(await until(() => /Maya just replied:[\s\S]*WORK_23_DONE/.test(received(HOME, 't-to'))), 'forwarded reply never arrived')
   a.send(JSON.stringify({ t: 'i', d: 'echo APPROVED\r' }))
   assert.ok(await until(async () => /\nAPPROVED/.test(await tail('t-from'))))
   assert.equal((await (await handoff({ mode: 'feedback' })).json()).approved, true)
@@ -250,7 +249,7 @@ test('a lead creates a helper on the board, gives it work and gets its answer ba
   const seen = []
   events.on('message', (m) => seen.push(JSON.parse(String(m))))
   await new Promise((r) => events.on('open', r))
-  const made = await call('create_helper', { name: 'Echo', task: 'echo HELPER_$((40+2))', agent: 'shell' })
+  const made = await call('create_helper', { name: 'Echo', task: 'HELPER_42', agent: 'gemini' })
   assert.ok(!made.isError, made.content[0].text)
   const helper = seen.find((e) => e.type === 'helper')
   assert.deepEqual([helper?.parent, helper?.name], ['t-lead', 'Echo'], 'the board is told where to draw it')
@@ -355,11 +354,11 @@ test('kill escalates past processes that ignore SIGHUP', async () => {
 })
 
 test('idle loop fires once and retires at its run limit', async () => {
-  const ws = await openShell('t-loop')
-  await sleep(3500) // let the shell settle to idle
+  const ws = await openStandIn('t-loop')
+  await sleep(3500) // let the console settle to idle
   const loop = await (await api('POST', '/api/loops', { instruction: 'echo LOOP_FIRED', trigger: { type: 'idle' }, target: { ids: ['t-loop'] }, stop: { runs: 1 } })).json()
   ws.send(JSON.stringify({ t: 'i', d: 'echo poke\r' })) // activity -> working -> idle triggers the loop
-  assert.ok(await until(async () => (await tail('t-loop')).includes('LOOP_FIRED'), 10000), 'loop never fired')
+  assert.ok(await until(() => received(HOME, 't-loop').includes('LOOP_FIRED'), 10000), 'loop never fired')
   const loops = await (await api('GET', '/api/loops')).json()
   const l = loops.find((x) => x.id === loop.id)
   assert.equal(l.active, false)
@@ -372,7 +371,7 @@ test('idle loop fires once and retires at its run limit', async () => {
 })
 
 test('a loop that stays with its tab waits out of view, catches up, runs now and switches off', async () => {
-  const ws = await openShell('t-view')
+  const ws = await openStandIn('t-view')
   await sleep(3500)
   await api('POST', '/api/visible', { ids: [] })
   const loop = await (await api('POST', '/api/loops', { instruction: 'echo VIEW_FIRE', trigger: { type: 'idle' }, target: { ids: ['t-view'] }, stop: {}, background: false })).json()
@@ -380,9 +379,9 @@ test('a loop that stays with its tab waits out of view, catches up, runs now and
   assert.equal((await api('POST', `/api/loops/${loop.id}/run`, {})).status, 400, 'nothing in view to run into')
   ws.send(JSON.stringify({ t: 'i', d: 'echo poke\r' })) // goes idle out of view: the round is owed
   await sleep(4000)
-  assert.ok(!(await tail('t-view')).includes('VIEW_FIRE'), 'fired into a tab nobody is looking at')
+  assert.ok(!received(HOME, 't-view').includes('VIEW_FIRE'), 'fired into a tab nobody is looking at')
   await api('POST', '/api/visible', { ids: ['t-view'] })
-  assert.ok(await until(async () => (await tail('t-view')).includes('VIEW_FIRE'), 8000), 'owed round never caught up')
+  assert.ok(await until(() => received(HOME, 't-view').includes('VIEW_FIRE'), 8000), 'owed round never caught up')
   await api('POST', `/api/loops/${loop.id}/active`, { on: false })
   assert.equal((await api('POST', `/api/loops/${loop.id}/run`, {})).status, 400, 'a loop switched off does not run')
   const back = await (await api('POST', `/api/loops/${loop.id}/active`, { on: true })).json()
@@ -395,17 +394,17 @@ test('a loop that stays with its tab waits out of view, catches up, runs now and
 
 test('an "all consoles" loop stays inside its own project', async () => {
   const other = fs.mkdtempSync(path.join(HOME, 'other-'))
-  const mine = await openShell('t-mine')
-  const theirs = await openShell('t-theirs', other)
+  const mine = await openStandIn('t-mine')
+  const theirs = await openStandIn('t-theirs', other)
   await sleep(3500)
   const loop = await (await api('POST', '/api/loops', { instruction: 'echo SCOPED_FIRE', trigger: { type: 'idle' }, target: {}, scope: HOME, stop: { runs: 2 } })).json()
   mine.send(JSON.stringify({ t: 'i', d: 'echo poke\r' }))
   theirs.send(JSON.stringify({ t: 'i', d: 'echo poke\r' }))
-  assert.ok(await until(async () => (await tail('t-mine')).includes('SCOPED_FIRE'), 10000), 'loop never reached its own project')
+  assert.ok(await until(() => received(HOME, 't-mine').includes('SCOPED_FIRE'), 10000), 'loop never reached its own project')
   // The console goes idle again inside the 10s cooldown: that trigger must be deferred, not dropped.
   const finished = async () => (await (await api('GET', '/api/loops')).json()).find((x) => x.id === loop.id)?.finishedReason === 'run limit'
   assert.ok(await until(finished, 16000), 'second run never came: trigger inside the cooldown was dropped')
-  assert.ok(!(await tail('t-theirs')).includes('SCOPED_FIRE'), 'loop leaked into another project')
+  assert.ok(!received(HOME, 't-theirs').includes('SCOPED_FIRE'), 'loop leaked into another project')
   await api('DELETE', `/api/loops/${loop.id}`)
   await api('DELETE', '/api/pty/t-mine')
   await api('DELETE', '/api/pty/t-theirs')

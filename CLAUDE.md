@@ -19,14 +19,19 @@ Browser tests fail explicitly when Chromium is missing.
 | Architecture rules | Absent: none declared; `tsc` rejects unused locals | None declared |
 
 - **Build before the tests.** The static-serving and path-traversal test skips itself while
-  `dist/index.html` is missing (`test/server.test.mjs:136`).
+  `dist/index.html` is missing (`test/server.test.mjs:133`).
 - **Run with `NODE_ENV` unset.** Under `NODE_ENV=production`, `npm ci` leaves out the dev
   dependencies and 14 of the 24 tests in `test/server.test.mjs` fail.
 - **A test is named by its file**, `{test}` = `test/url.test.mjs`: Node's own test runner,
   the one `npm test` calls.
-- **One run at a time.** The suite starts its own server on port 4399
-  (`test/server.test.mjs:16`), so two runs at once collide. The full suite takes about
-  75 seconds.
+- **Each run owns its backend.** `test/server.test.mjs` starts the server on a free
+  loopback port chosen at startup, with a throwaway HOME, `WHEELHOUSE_DATA` and `ZDOTDIR`
+  (`test/helpers/server-fixture.mjs`), so two runs share neither a port nor a board.
+  The port is reserved, released and then handed to the server, so another program can
+  take it in between: the fixture retries only when the server reports its port in use,
+  at most three attempts inside a 30 s startup budget. A failed startup prints the owned
+  server's PID, endpoint, HOME and output. Shell and menu readiness waits allow 15 s.
+  These are allowances, not a promise of speed on a loaded machine.
 - **Workspace UI regressions run explicitly.** The normal suite's `test/*.test.mjs`
   glob excludes `test/ui`. Use `node --test test/ui/workspace-tabs.test.mjs` and
   `node --test test/ui/workspace-close-store.test.mjs`, sequentially after building.

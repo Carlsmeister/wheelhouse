@@ -6,12 +6,13 @@ export const plain = (text) => text.replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]/g, '')
 const pause = (ms) => new Promise((r) => setTimeout(r, Math.max(0, ms)))
 const remaining = (deadline) => Math.max(0, deadline - performance.now())
 
-// A hung callback must not outlive the readiness deadline.
+// A hung callback must not outlive the readiness deadline. The deadline, not the callback, is what
+// ran out: a healthy request can still be in flight when it does.
 async function within(deadline, label, fn) {
   let timer
   try {
     return await Promise.race([Promise.resolve().then(fn), new Promise((_, reject) => {
-      timer = setTimeout(() => reject(new Error(`${label} timed out`)), remaining(deadline))
+      timer = setTimeout(() => reject(new Error(`readiness timed out while waiting for ${label}`)), remaining(deadline))
     })])
   } finally { clearTimeout(timer) }
 }

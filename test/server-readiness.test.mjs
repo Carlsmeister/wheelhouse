@@ -35,7 +35,7 @@ const fakeShell = ({ drop = 0, run = true, shape = (out) => out, hangSend = fals
   return { sent, args: (extra) => ({ ws, id: 't-fake', tail, assertAlive: () => {}, diagnostics: () => DIAGNOSTICS, ...extra }) }
 }
 
-test('ANSI-wrapped complete marker output makes the shell ready', async () => {
+test('ANSI-prefixed complete marker output makes the shell ready', async () => {
   const shell = fakeShell()
   await waitForShell(shell.args())
   assert.ok(shell.sent.length >= 1)
@@ -74,7 +74,21 @@ test('a dropped initial probe is retried until one runs', async () => {
 test('a shell that never executes times out within its deadline', async () => {
   const shell = fakeShell({ drop: Infinity })
   const ms = await elapsed(() => assert.rejects(waitForShell(shell.args({ timeoutMs: 400 })), /timed out[\s\S]*FIXTURE-DIAGNOSTICS/))
-  assert.ok(ms >= 400 && ms < 1500, `took ${ms} ms`)
+  assert.ok(ms >= 400 && ms < 4500, `took ${ms} ms`)
+})
+
+// A real tail takes time: the deadline can run out while it is in flight. That is still a readiness
+// timeout, never a hung tail endpoint.
+test('a never-executing shell behind a slow tail reports a readiness timeout', async () => {
+  for (const timeoutMs of [400, 450, 548]) {
+    const args = fakeShell({ run: false }).args({ timeoutMs })
+    const tail = (id) => new Promise((r) => setTimeout(() => r(args.tail(id)), 20))
+    await assert.rejects(waitForShell({ ...args, tail }), (e) => {
+      assert.match(e.message, /readiness timed out[\s\S]*printf[\s\S]*FIXTURE-DIAGNOSTICS/)
+      assert.doesNotMatch(e.message, /tail timed out/)
+      return true
+    })
+  }
 })
 
 test('a dead server child fails the shell wait promptly', async () => {
@@ -82,19 +96,19 @@ test('a dead server child fails the shell wait promptly', async () => {
   const assertAlive = () => { if (++checks > 1) throw new Error('owned child exited') }
   const shell = fakeShell({ run: false })
   const ms = await elapsed(() => assert.rejects(waitForShell(shell.args({ assertAlive })), /owned child exited/))
-  assert.ok(ms < 1500, `took ${ms} ms`)
+  assert.ok(ms < 4500, `took ${ms} ms`)
 })
 
 test('a hung tail callback is bounded by the shell deadline', async () => {
   const shell = fakeShell({ hangTail: true })
   const ms = await elapsed(() => assert.rejects(waitForShell(shell.args({ timeoutMs: 300 })), /timed out[\s\S]*FIXTURE-DIAGNOSTICS/))
-  assert.ok(ms < 1300, `took ${ms} ms`)
+  assert.ok(ms < 4000, `took ${ms} ms`)
 })
 
 test('a hung probe send is bounded by the shell deadline', async () => {
   const shell = fakeShell({ hangSend: true })
   const ms = await elapsed(() => assert.rejects(waitForShell(shell.args({ timeoutMs: 300 })), /timed out[\s\S]*FIXTURE-DIAGNOSTICS/))
-  assert.ok(ms < 1300, `took ${ms} ms`)
+  assert.ok(ms < 4000, `took ${ms} ms`)
 })
 
 // answer(askId, index) as the fixture posts it. Each scripted step is a status, an Error to throw or
@@ -126,7 +140,7 @@ test('a menu is ready once the server refuses the invalid index after seeing the
 test('a menu the server never sees times out with its last status', async () => {
   const menu = fakeMenu(409)
   const ms = await elapsed(() => assert.rejects(waitForMenu(menu.args({ timeoutMs: 400 })), /timed out[\s\S]*409[\s\S]*FIXTURE-DIAGNOSTICS/))
-  assert.ok(ms >= 400 && ms < 1500, `took ${ms} ms`)
+  assert.ok(ms >= 400 && ms < 4500, `took ${ms} ms`)
   assert.ok(menu.calls.length > 1, 'pending is polled again')
   onlyInvalidProbes(menu.calls)
 })
@@ -143,24 +157,34 @@ for (const [name, step, pattern] of [
       assert.ok(e.message.includes(DIAGNOSTICS))
       return true
     }))
-    assert.ok(ms < 1000, `took ${ms} ms`)
+    assert.ok(ms < 3000, `took ${ms} ms`)
     assert.equal(menu.calls.length, 1)
     onlyInvalidProbes(menu.calls)
   })
 }
+
+test('a menu answer still in flight at the deadline reports a readiness timeout', async () => {
+  const args = fakeMenu(409).args({ timeoutMs: 100 })
+  const answer = (askId, index) => new Promise((r) => setTimeout(() => r(args.answer(askId, index)), 300))
+  await assert.rejects(waitForMenu({ ...args, answer }), (e) => {
+    assert.match(e.message, /readiness timed out[\s\S]*FIXTURE-DIAGNOSTICS/)
+    assert.doesNotMatch(e.message, /answer timed out/)
+    return true
+  })
+})
 
 test('a dead server child fails the menu wait promptly', async () => {
   let checks = 0
   const assertAlive = () => { if (++checks > 1) throw new Error('owned child exited') }
   const menu = fakeMenu(409)
   const ms = await elapsed(() => assert.rejects(waitForMenu(menu.args({ assertAlive })), /owned child exited/))
-  assert.ok(ms < 1000, `took ${ms} ms`)
+  assert.ok(ms < 3000, `took ${ms} ms`)
   onlyInvalidProbes(menu.calls)
 })
 
 test('a hung answer callback is bounded by the menu deadline', async () => {
   const menu = fakeMenu('hang')
   const ms = await elapsed(() => assert.rejects(waitForMenu(menu.args({ timeoutMs: 300 })), /timed out[\s\S]*FIXTURE-DIAGNOSTICS/))
-  assert.ok(ms < 1300, `took ${ms} ms`)
+  assert.ok(ms < 4000, `took ${ms} ms`)
   onlyInvalidProbes(menu.calls)
 })

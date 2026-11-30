@@ -120,6 +120,7 @@ function readState() {
     return { recovered: 'empty' }
   }
 }
+const revisionOf = (board) => (Number.isSafeInteger(board?.revision) && board.revision >= 0 ? board.revision : null)
 
 // ---------- security: only our own pages may talk to us ----------
 const ALLOWED_HOSTS = new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`])
@@ -869,11 +870,16 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, readState())
     }
     if (route === 'state' && req.method === 'PUT') {
-      const body = await readBody(req)
-      JSON.parse(body) // reject garbage before it overwrites good state
+      const board = JSON.parse(await readBody(req)) // reject garbage before it overwrites good state
+      if (!board || typeof board !== 'object' || Array.isArray(board)) return json(res, 400, { error: 'the board must be a JSON object' })
+      // shortcut: parses state.json on every save; keep the revision in memory if saves of large boards stall the event loop.
+      const current = revisionOf(readState()) ?? 0
+      const sent = revisionOf(board)
+      if (sent !== null && sent < current) return json(res, 409, { error: 'the board changed since this page loaded it' })
       backupState()
-      writeDurable(STATE_FILE, body)
-      return json(res, 200, { ok: true })
+      const revision = Math.max(current, sent ?? 0) + 1
+      writeDurable(STATE_FILE, JSON.stringify({ ...board, revision }))
+      return json(res, 200, { ok: true, revision })
     }
     if (route === 'sessions') return json(res, 200, [...sessions.values()].map(summary))
     if (route === 'agents') return json(res, 200, (!url.searchParams.has('refresh') && installed) || (await detectAgents()))

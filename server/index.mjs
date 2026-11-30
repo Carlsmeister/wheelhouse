@@ -153,8 +153,9 @@ const broadcast = (msg) => {
 const summary = (s) => ({ id: s.id, agent: s.agent.id, status: s.status, statusAt: s.statusAt, cwd: s.cwd, paused: s.paused, pid: s.pty.pid, subagents: [...s.subagents.values()], ask: s.ask, activity: s.activity, started: !!s.started })
 
 // Every console also draws into an invisible screen, so a question from the agent can be read off it
-// and offered as buttons. The agents' own menus stay the source of truth.
-const readScreen = (s) => new Promise((resolve) => s.screen.write('', () => resolve(parseAsk(screenOf(s.screen)))))
+// and offered as buttons. The agents' own menus stay the source of truth. The callback still runs
+// when the console exits mid-read, after its screen is disposed: that screen is not read.
+const readScreen = (s) => new Promise((resolve) => s.screen.write('', () => resolve(sessions.get(s.id) === s ? parseAsk(screenOf(s.screen)) : null)))
 
 function publishAsk(s, ask) {
   if (ask?.id === s.ask?.id && ask?.selected === s.ask?.selected) return
@@ -429,10 +430,11 @@ const CONTROLS = /[\x00-\x08\x0b-\x1f\x7f-\x9f]/g
 const HOLD_POLL_MS = 250
 const asking = (s) => !!s.ask || s.status === 'needs'
 // What the screen shows right now, before the 150 ms ask timer publishes it. A menu answered on the
-// board but left on screen does not count.
+// board but left on screen does not count. A console that exits mid-read counts as asking, so no
+// Return follows; the caller then finds it gone and drops the prompt.
 const questionOnScreen = async (s) => {
   const ask = await readScreen(s)
-  return !!ask && ask.id !== s.answered
+  return sessions.get(s.id) !== s || (!!ask && ask.id !== s.answered)
 }
 
 // Resolves true once the Return went in, false when the prompt was dropped: its console exited,

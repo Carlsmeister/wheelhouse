@@ -21,8 +21,10 @@ Browser tests fail explicitly when Chromium is missing.
 - **Build before the tests.** The static-serving and path-traversal test skips itself while
   `dist/index.html` is missing (`'serves the built app and refuses path traversal'` in
   `test/server.test.mjs`).
-- **Run with `NODE_ENV` unset.** Under `NODE_ENV=production`, `npm ci` leaves out the dev
-  dependencies and 14 of the 24 tests in `test/server.test.mjs` fail.
+- **Install and build with `NODE_ENV` unset.** Under `NODE_ENV=production`, `npm ci` leaves
+  out the dev dependencies, among them `typescript` and `vite`, which `npm run build` needs.
+  The tests delete `NODE_ENV` from every server they start; with it set,
+  `test/server.test.mjs` passes 24 of 24.
 - **A test is named by its file**, `{test}` = `test/url.test.mjs`: Node's own test runner,
   the one `npm test` calls.
 - **Each run owns its backend.** `test/server.test.mjs` starts the server on a free

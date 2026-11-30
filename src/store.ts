@@ -1054,7 +1054,7 @@ async function save() {
     } else if (status === 413) {
       saveFailures = 0
       const mb = (new Blob([JSON.stringify(snapshot())]).size / 1024 / 1024).toFixed(1)
-      useStore.getState().notify(`Your board is too large to save: it is ${mb} MB. Pasted images make a board this large; remove some and it saves again.`)
+      notifyWhenSeen(`Your board is too large to save: it is ${mb} MB. Pasted images make a board this large; remove some and it saves again.`)
     } else {
       // Any other failure loses nothing while the page stays open: the board goes on trying, and says so only if it lasts.
       retrySave(e)
@@ -1082,7 +1082,13 @@ async function settleStaleSave(body: Board) {
   clearTimeout(saveTimer)
   saveTimer = undefined
   dirty = false
-  useStore.getState().notify('This board was changed in another window, so it now shows that version. Your latest changes here were not saved.')
+  notifyWhenSeen('This board was changed in another window, so it now shows that version. Your latest changes here were not saved.')
+}
+
+// A refused save is often the one leaving the page fires: its notice waits for the page to show again, or it fades unseen.
+function notifyWhenSeen(msg: string) {
+  if (document.visibilityState !== 'hidden') return useStore.getState().notify(msg)
+  addEventListener('visibilitychange', () => useStore.getState().notify(msg), { once: true }) // from hidden, the next change is to visible
 }
 
 // Try the save again with a growing delay, and tell the user once failures pile up.

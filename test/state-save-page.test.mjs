@@ -16,7 +16,7 @@ const BOARD = { version: 1, revision: 3, projects: [], active: null, settings: {
 const PROJECT = os.tmpdir()
 const NOTE = { id: 'n1', type: 'note', position: { x: 100, y: 100 }, style: { width: 180, height: 150 }, data: { text: 'hi', color: '#fff3a8' }, measured: { width: 180, height: 150 } }
 const CANVAS = { ...BOARD, active: PROJECT, projects: [{ path: PROJECT, name: 'proj', activeWs: 'w1', memories: [], openedAt: 1, workspaces: [{ id: 'w1', name: 'Main', nodes: [NOTE], edges: [] }] }] }
-const pause =(ms) => new Promise((resolve) => setTimeout(resolve, ms))
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 const puts = (b) => b.responses.filter((r) => r.method === 'PUT')
 const gets = (b) => b.responses.filter((r) => r.method === 'GET')
 const sent = (b) => b.requests.filter((r) => r.method === 'PUT')
@@ -126,6 +126,31 @@ test('a stale save reloads the board and says so', async () => {
   } finally { await b.close() }
 })
 
+// Stands in for the browser hiding or showing the page: Chromium does not hide a headless page on its own.
+const setVisibility = (b, state) =>
+  b.page.evaluate((state) => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state })
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true }))
+  }, state)
+
+test('a stale save while the page is hidden shows its notice once the page is visible again', async () => {
+  const b = await openBoard(BOARD)
+  try {
+    const other = await b.server.request('PUT', '/api/state', { ...BOARD, settings: { ...BOARD.settings, fontSize: 15 } })
+    assert.deepEqual(await other.json(), { ok: true, revision: 4 })
+    const refused = putResponse(b)
+    await toggle(b).click()
+    await setVisibility(b, 'hidden') // the user switches away within the 400 ms save delay: the page saves now
+    assert.equal((await refused).status(), 409)
+    await b.page.waitForFunction(() => document.documentElement.dataset.theme === 'light') // reloaded while hidden
+    await pause(3000) // past the 2.6 s a notice stays up
+    const notice = b.page.locator('.toast').filter({ hasText: 'This board was changed in another window' })
+    assert.equal(await notice.count(), 0)
+    await setVisibility(b, 'visible')
+    await notice.waitFor()
+  } finally { await b.close() }
+})
+
 test('an oversize board gets the too-large notice with its size, and is not retried', async () => {
   const b = await openBoard({ ...BOARD, settings: { ...BOARD.settings, note: 'å'.repeat(11 * 1024 * 1024) } }) // 22 MB of UTF-8, 11 M characters
   try {
@@ -174,10 +199,10 @@ test('a zoom in another window does not cost this page its next edit', async () 
     const zoomed = putResponse(a)
     await a.page.getByTitle('Zoom in').click() // view state only
     assert.equal((await zoomed).status(), 200)
-    const saved = putResponse(b)
+    const refused = putResponse(b)
     await toggle(b).click()
-    await saved
-    await pause(1000)
+    await refused
+    await putResponse(b) // the save again, after the GET
     assert.deepEqual(puts(b).map((r) => r.status), [409, 200])
     assert.equal(await b.page.locator('.toast').filter({ hasText: 'This board was changed in another window' }).count(), 0)
     assert.equal(JSON.parse(readFileSync(a.file, 'utf8')).settings.theme, 'dark')
@@ -193,10 +218,10 @@ test('a save refused only for another window\'s view saves again without a notic
     const view = { ...CANVAS, active: null, projects: [{ ...project, activeWs: 'w2', workspaces: [{ ...ws, viewport: { x: 50, y: 60, zoom: 2 }, nodes: [{ ...NOTE, measured: { width: 200, height: 170 } }] }] }] }
     const other = await b.server.request('PUT', '/api/state', view)
     assert.deepEqual(await other.json(), { ok: true, revision: 4 })
-    const saved = putResponse(b)
+    const refused = putResponse(b)
     await toggle(b).click()
-    await saved
-    await pause(1000)
+    await refused
+    await putResponse(b) // the save again, after the GET
     assert.deepEqual(puts(b).map((r) => r.status), [409, 200])
     assert.equal(await b.page.locator('.toast').filter({ hasText: 'This board was changed in another window' }).count(), 0)
     assert.equal(JSON.parse(sent(b).at(-1).body).revision, 4)

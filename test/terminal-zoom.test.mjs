@@ -74,6 +74,16 @@ async function reports(mode, action) {
   await fixture(f => f.write('\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1016l'))
   return result
 }
+async function closeFixture() {
+  try { await context?.close() }
+  finally {
+    try { await browser?.close() }
+    finally {
+      try { await server?.close() }
+      finally { if (cacheDir) await rm(cacheDir, { recursive: true, force: true }) }
+    }
+  }
+}
 before(async () => {
   try {
     const mutationPackage = process.env.WHEELHOUSE_XTERM_TEST_PACKAGE
@@ -90,10 +100,10 @@ before(async () => {
     await page.addInitScript(() => document.addEventListener('mousedown', event => { window.lastFixturePointer = { x: event.clientX, y: event.clientY } }, true))
     await page.goto(origin + '/test/fixtures/terminal-zoom/', { timeout: coldLoadTimeout })
     await page.waitForFunction(async () => window.terminalZoomFixture && await window.terminalZoomFixture.ready())
-  } catch (error) { await context?.close(); await browser?.close(); await server?.close(); if (cacheDir) await rm(cacheDir, { recursive: true, force: true }); throw error }
+  } catch (error) { await closeFixture(); throw error }
 })
 after(async () => {
-  await context?.close(); await browser?.close(); await server?.close(); if (cacheDir) await rm(cacheDir, { recursive: true, force: true })
+  await closeFixture()
   assert.deepEqual([...deniedRequests.values()].flat(), [], 'unexpected synthetic-browser requests (URL, method, resource type)')
 })
 

@@ -51,6 +51,7 @@ test('a save with an older revision gets 409 and leaves state.json byte-identica
 })
 
 test('a save whose body is not a JSON object gets 400 and leaves state.json byte-identical', async () => {
+  await api('PUT', '/api/state', board)
   const before = fs.readFileSync(STATE)
   for (const body of ['[]', 'null', '"board"', '5']) {
     const res = await api('PUT', '/api/state', body)
@@ -59,10 +60,15 @@ test('a save whose body is not a JSON object gets 400 and leaves state.json byte
   assert.ok(fs.readFileSync(STATE).equals(before))
 })
 
-test('a save without a revision is accepted and bumps the revision', async () => {
+test('a save without a valid revision is accepted and bumps the revision', async () => {
   const r = await rev()
   const res = await api('PUT', '/api/state', board)
   assert.deepEqual([res.status, await res.json()], [200, { ok: true, revision: r + 1 }])
+  for (const revision of ['3', -1, 1.5]) {
+    const r = await rev()
+    const res = await api('PUT', '/api/state', { ...board, revision })
+    assert.deepEqual([res.status, await res.json()], [200, { ok: true, revision: r + 1 }], String(revision))
+  }
 })
 
 test('a save holding a newer revision than the file is accepted above it', async () => {
@@ -73,6 +79,7 @@ test('a save holding a newer revision than the file is accepted above it', async
 
 // Last: it replaces the fixture.
 test('the revision survives a server restart', async () => {
+  await api('PUT', '/api/state', board)
   const r = await rev()
   assert.ok(r >= 1)
   await fixture.stop()

@@ -64,7 +64,7 @@ export function BottomBar() {
   const s = useStore.getState()
 
   return (
-    <div className="bottom">
+    <div className="bottom-bar">
       <div style={{ position: 'relative' }}>
         {composer && <Composer onClose={() => setComposer(false)} />}
         {modal === 'presets' && <Presets />}

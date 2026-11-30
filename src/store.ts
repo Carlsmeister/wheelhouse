@@ -13,7 +13,7 @@ import {
 import { api, connectEvents, type LiveSession, type Loop, type LinkMode, type DiagramJob, type DocJob, type Scan, type ServerEvent, type Status } from './api'
 import { agentById } from '../shared/agents.js'
 import { CONSOLE_SIZE, GROUP_HEAD, GROUP_PAD, freeSpot, gridLayout, sizeOf, wouldCycle } from './layout'
-import { BOARD_VERSION, migrate } from './boardfile'
+import { BOARD_VERSION, migrate, type Board } from './boardfile'
 import type { TeamTemplate } from './teams'
 import type { ThemeMode } from './theme'
 import { GROUP_COLORS } from './palette'
@@ -428,7 +428,7 @@ export const useStore = create<S>((set, get) => {
         api
           .getState()
           .then((saved) => {
-            boardRevision = typeof saved.revision === 'number' ? saved.revision : 0
+            boardRevision = revisionOf(saved)
             const { recovered, ...state } = saved as Partial<S> & { recovered?: string }
             set({ ...migrate(state, get()), loaded: true })
             set((s) => ({ ready: s.liveReady }))
@@ -1004,6 +1004,9 @@ export const useStore = create<S>((set, get) => {
 // ---------- persistence ----------
 // The revision this page last loaded or saved; every save sends it, so the server can refuse a stale one.
 let boardRevision = 0
+const revisionOf = (board: Record<string, unknown>) => (typeof board.revision === 'number' ? board.revision : 0)
+// The four keys a board file holds. A key order the two sides do not share reads as a difference, never as a match.
+const boardKeys = (b: Board) => JSON.stringify([b.projects, b.active, b.settings, b.presets])
 const snapshot = () => {
   const { projects, active, settings, presets } = useStore.getState()
   const clean = projects.map((p) => ({
@@ -1021,11 +1024,13 @@ let saveFailures = 0
 const MAX_SAVE_RETRY_MS = 30_000
 const SAVE_FAILURES_BEFORE_TELLING = 3
 async function save() {
+  clearTimeout(saveTimer)
   saveTimer = undefined
   if (saving) return void (dirty = true)
   saving = true
+  const body = snapshot()
   try {
-    const { revision } = await api.putState(snapshot())
+    const { revision } = await api.putState(body)
     if (typeof revision === 'number') boardRevision = revision
     saveFailures = 0
   } catch (e) {
@@ -1034,12 +1039,16 @@ async function save() {
       saveFailures = 0
       try {
         const saved = await api.getState()
-        boardRevision = typeof saved.revision === 'number' ? saved.revision : 0
-        useStore.setState(migrate(saved, useStore.getState()))
-        clearTimeout(saveTimer)
-        saveTimer = undefined
-        dirty = false
-        useStore.getState().notify('This board was changed in another window, so it now shows that version. Your latest changes here were not saved.')
+        boardRevision = revisionOf(saved)
+        // Two windows apply the same broadcast patch (a console's new session id) and both save it: nothing was lost.
+        // Settings start empty here, so a key only this page holds counts as a difference rather than merging in.
+        if (boardKeys(migrate(saved, { ...useStore.getState(), settings: {} as Settings })) !== boardKeys(body)) {
+          useStore.setState(migrate(saved, useStore.getState()))
+          clearTimeout(saveTimer)
+          saveTimer = undefined
+          dirty = false
+          useStore.getState().notify('This board was changed in another window, so it now shows that version. Your latest changes here were not saved.')
+        }
       } catch (failure) {
         retrySave(failure)
       }
@@ -1047,7 +1056,10 @@ async function save() {
       saveFailures = 0
       const mb = (new Blob([JSON.stringify(snapshot())]).size / 1024 / 1024).toFixed(1)
       useStore.getState().notify(`Your board is too large to save: it is ${mb} MB. Pasted images make a board this large; remove some and it saves again.`)
-    } else retrySave(e)
+    } else {
+      // Any other failure loses nothing while the page stays open: the board goes on trying, and says so only if it lasts.
+      retrySave(e)
+    }
   } finally {
     saving = false
     if (dirty) {
@@ -1057,7 +1069,7 @@ async function save() {
   }
 }
 
-// Any other failure loses nothing while the page stays open: the board goes on trying, and says so only if it lasts.
+// Try the save again with a growing delay, and tell the user once failures pile up.
 function retrySave(e: unknown) {
   saveFailures++
   if (saveFailures === SAVE_FAILURES_BEFORE_TELLING) useStore.getState().notify(`Your board could not be saved: ${(e as Error).message}. Still trying.`)

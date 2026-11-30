@@ -30,14 +30,30 @@ after(async () => {
   await browser?.close()
 })
 
+// A page of the board in its own window, with every /api/state request and response it makes.
+async function openPage(context, base) {
+  const page = await context.newPage()
+  const requests = []
+  const responses = []
+  const isState = (url) => new URL(url).pathname === '/api/state'
+  page.on('request', (request) => {
+    if (isState(request.url())) requests.push({ method: request.method(), body: request.postData() })
+  })
+  page.on('response', (response) => {
+    if (isState(response.url())) responses.push({ method: response.request().method(), status: response.status() })
+  })
+  await page.goto(base)
+  await toggle({ page }).waitFor()
+  return { page, requests, responses }
+}
+
 async function openBoard(saved) {
   const home = await mkdtemp(path.join(os.tmpdir(), 'state-save-page-'))
   const file = path.join(home, '.wheelhouse', 'state.json')
   const bytes = Buffer.from(JSON.stringify(saved))
-  let server, context, page
+  let server, context
   const close = async () => {
-    if (page && !page.isClosed()) await page.close()
-    await context?.close()
+    await context?.close() // closes its pages
     await server?.stop()
     await rm(home, { recursive: true, force: true })
   }
@@ -46,19 +62,7 @@ async function openBoard(saved) {
     await writeFile(file, bytes)
     server = await startServerFixture({ root, home })
     context = await browser.newContext()
-    page = await context.newPage()
-    const requests = []
-    const responses = []
-    const isState = (url) => new URL(url).pathname === '/api/state'
-    page.on('request', (request) => {
-      if (isState(request.url())) requests.push({ method: request.method(), body: request.postData() })
-    })
-    page.on('response', (response) => {
-      if (isState(response.url())) responses.push({ method: response.request().method(), status: response.status() })
-    })
-    await page.goto(server.base)
-    await page.getByRole('button', { name: /^Switch to/ }).waitFor()
-    return { page, server, file, bytes, requests, responses, close }
+    return { ...(await openPage(context, server.base)), server, context, file, bytes, close }
   } catch (error) {
     await close()
     throw error
@@ -71,6 +75,7 @@ test('opening the board does not save it', async () => {
   const b = await openBoard(BOARD)
   try {
     await pause(1000) // past the 400 ms save delay
+    assert.equal(gets(b).length, 1)
     assert.deepEqual(puts(b), [])
     assert.ok(readFileSync(b.file).equals(b.bytes))
   } finally { await b.close() }
@@ -102,7 +107,7 @@ test('a stale save reloads the board and says so', async () => {
     const kept = readFileSync(b.file)
     await toggle(b).click() // the page turns dark and saves with revision 3
     await b.page.locator('.toast').filter({ hasText: 'This board was changed in another window, so it now shows that version. Your latest changes here were not saved.' }).waitFor()
-    await b.page.getByRole('button', { name: 'Switch to night mode' }).waitFor() // light again: the board came from the server
+    await b.page.waitForFunction(() => document.documentElement.dataset.theme === 'light') // light again: the board came from the server
     await pause(1000)
     assert.deepEqual(puts(b).map((r) => r.status), [409]) // the reload is not saved back
     assert.equal(gets(b).length, 2)
@@ -131,4 +136,29 @@ test('an oversize board gets the too-large notice with its size, and is not retr
     assert.deepEqual(puts(b).map((r) => r.status), [413])
     assert.ok(readFileSync(b.file).equals(b.bytes))
   } finally { await b.close() }
+})
+
+test('a save refused only for a change the server already holds keeps quiet and saves on', async () => {
+  const a = await openBoard(BOARD)
+  try {
+    const b = await openPage(a.context, a.server.base)
+    let saved = putResponse(a)
+    await toggle(a).click()
+    await saved
+    assert.deepEqual(puts(a).map((r) => r.status), [200])
+    saved = putResponse(b)
+    await toggle(b).click() // the same board as A's, at the revision both loaded
+    await saved
+    assert.deepEqual(puts(b).map((r) => r.status), [409])
+    await pause(1000)
+    assert.equal(await b.page.locator('.toast').filter({ hasText: 'This board was changed in another window' }).count(), 0)
+    saved = putResponse(b)
+    await toggle(b).click()
+    await saved
+    assert.deepEqual(puts(b).map((r) => r.status), [409, 200])
+    const last = sent(b).at(-1).body
+    assert.equal(JSON.parse(last).revision, 4)
+    const board = JSON.parse(readFileSync(a.file, 'utf8'))
+    assert.deepEqual(board, { ...JSON.parse(last), revision: 5 })
+  } finally { await a.close() }
 })

@@ -464,7 +464,7 @@ function sendPrompt(s, raw) {
     await sleep(150)
     if (!s.agent.hooks || busy || text.includes('\n')) return true // a pasted block shows as "[Pasted text]", not as itself
     await sleep(SUBMIT_WAIT_MS)
-    if (sessions.get(s.id) === s && (s.submits || 0) === taken && !s.ask && (await stillTyped(s, text))) writeTo(s, '\r')
+    if (sessions.get(s.id) === s && (s.submits || 0) === taken && !s.ask && (await stillTyped(s, text)) && !typing(s)) writeTo(s, '\r')
     return true
   })
   return s.queue

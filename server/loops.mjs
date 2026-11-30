@@ -25,6 +25,7 @@ export function createLoops({ sessions, sendPrompt, broadcast, run }) {
   const inFlight = new Set() // goal check or prompt under way
   const pending = new Set() // a prompt sent and not yet settled: it may be held behind a question
   const deferred = new Map() // trigger that landed in the cooldown or while the user was typing
+  const pauses = new WeakMap() // loop -> times the user turned it off: a prompt sent before a pause is dropped
 
   const keyOf = (loop, s) => `${loop.id}:${s.id}`
   const forget = (match) => {
@@ -101,11 +102,14 @@ export function createLoops({ sessions, sendPrompt, broadcast, run }) {
         if (skipsShell) publish() // the board shows the note even though nothing was sent
         return // nothing was sent, so this does not count as a run
       }
+      const pausedBefore = pauses.get(loop)
+      // Deleting or pausing the loop withdraws a prompt still held; finishing on its own does not.
+      const wanted = () => loops.get(loop.id) === loop && pauses.get(loop) === pausedBefore
       for (const s of live) {
         const key = keyOf(loop, s)
         lastFire.set(key, Date.now())
         tails.delete(key)
-        const sent = sendPrompt(s, loop.instruction) // added to pending after: a refused prompt throws first
+        const sent = sendPrompt(s, loop.instruction, wanted) // added to pending after: a refused prompt throws first
         pending.add(key)
         sent.finally(() => pending.delete(key))
       }
@@ -251,7 +255,10 @@ export function createLoops({ sessions, sendPrompt, broadcast, run }) {
       delete loop.finishedReason
       schedule(loop)
       publish()
-    } else if (!on && loop.active) finish(loop, 'turned off')
+    } else if (!on && loop.active) {
+      pauses.set(loop, (pauses.get(loop) || 0) + 1)
+      finish(loop, 'turned off')
+    }
     return loop
   }
 

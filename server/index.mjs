@@ -446,9 +446,10 @@ const questionOnScreen = async (s) => {
   return sessions.get(s.id) !== s || (!!ask && ask.id !== s.answered)
 }
 
-// Resolves true once the Return went in, false when the prompt was dropped: its console exited,
-// or a question came up after the text was typed. It never rejects, so the prompts behind it still run.
-function sendPrompt(s, raw) {
+// Resolves true once the Return went in, false when the prompt was dropped: its console exited, a
+// question came up after the text was typed, or `wanted` said no while it was held or just before
+// typing. It never rejects, so the prompts behind it still run.
+function sendPrompt(s, raw, wanted = () => true) {
   if (s.agent.cmd === '') throw new Error('This console is a plain shell: it would run the text as commands. Send it to an agent console.')
   const text = raw.replace(CONTROLS, '')
   if (!text) throw new Error('The prompt is empty once control characters are removed.')
@@ -457,7 +458,7 @@ function sendPrompt(s, raw) {
   let busy = s.status === 'working'
   s.queue = (s.queue || Promise.resolve()).then(async () => {
     let waited = false
-    while (sessions.get(s.id) === s) {
+    while (sessions.get(s.id) === s && wanted()) {
       const question = asking(s) || (await questionOnScreen(s))
       setHeld(s, question && sessions.get(s.id) === s)
       if (!question && !typing(s)) break
@@ -465,7 +466,7 @@ function sendPrompt(s, raw) {
       await sleep(HOLD_POLL_MS)
     }
     setHeld(s, false)
-    if (sessions.get(s.id) !== s) return false
+    if (sessions.get(s.id) !== s || !wanted()) return false
     if (waited) busy = s.status === 'working'
     const taken = s.submits || 0
     writeTo(s, text.includes('\n') ? `\x1b[200~${text}\x1b[201~` : text)

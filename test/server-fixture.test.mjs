@@ -22,6 +22,12 @@ const childServer = (announcement = 'console.log(line)', handler = "res.end('[]'
   server.listen(port, '127.0.0.1', () => { ${announcement} }); ${extra}
 `
 const absent = (pid) => assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' })
+// The owned child's pid as the fixture reports it. Read from the error, not from the child: under
+// load a child can be reaped before it runs a line.
+const ownedPid = (e) => Number(/pid=(\d+)/.exec(e.message)[1])
+// Defaults for a child expected to start and stop cleanly, with load margin: spawn to announcement
+// measured at most 369 ms and SIGTERM to close at most 171 ms, at a load average near 50 on 8 CPUs.
+// A test that expects a timeout or forced cleanup passes its own short budget.
 const setup = (t, allowForced = false) => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'wheelhouse-fixture-test-'))
   let fixture
@@ -37,7 +43,7 @@ const setup = (t, allowForced = false) => {
     home,
     start: async (source, options = {}) => {
       try {
-        fixture = await startServerFixture({ root: ROOT, home, shell: '/bin/sh', startupMs: 1200, stopMs: 250, killMs: 250,
+        fixture = await startServerFixture({ root: ROOT, home, shell: '/bin/sh', startupMs: 5000, stopMs: 600, killMs: 250,
           ...(source === undefined ? {} : { args: ['-e', source] }), ...options })
       } catch (e) { retainHome = e.message.includes('HOME retained'); throw e }
       return fixture
@@ -126,12 +132,15 @@ test('death after announcement before health fails startup', async (t) => {
 })
 
 test('silent owned child startup is bounded and reaped', async (t) => {
-  const { home, start } = setup(t)
-  const pidFile = path.join(home, 'pid')
   const begin = Date.now()
-  await assert.rejects(start(`require('node:fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setInterval(() => {}, 1000)`, { startupMs: 180 }), /announcement|deadline|timed out/)
+  let pid
+  await assert.rejects(setup(t).start('setInterval(() => {}, 1000)', { startupMs: 180 }), (e) => {
+    assert.match(e.message, /announcement|deadline|timed out/)
+    pid = ownedPid(e)
+    return true
+  })
   assert.ok(Date.now() - begin < 1600)
-  absent(Number(fs.readFileSync(pidFile, 'utf8')))
+  absent(pid)
 })
 
 test('a hung port reservation is included in the startup deadline', async (t) => {
@@ -156,7 +165,7 @@ test('fixture requests bound complete response-body consumption and preserve raw
   `))
   assert.deepEqual(await (await f.request('GET', '/', undefined, { 'sec-fetch-site': 'cross-site' })).json(), { site: 'cross-site' })
   const begin = Date.now()
-  await assert.rejects(f.request('GET', '/stall'), /timed out|deadline/)
+  await assert.rejects(f.request('GET', '/stall', undefined, {}, 1000), /timed out|deadline/)
   assert.ok(Date.now() - begin < 1800)
 })
 
@@ -186,11 +195,16 @@ test('forced shutdown is bounded and rejects even after SIGKILL confirms exit', 
 
 test('partial startup with forced cleanup reports retained HOME and confirmed owned exit', async (t) => {
   const { home, start } = setup(t)
-  const pidFile = path.join(home, 'pid')
-  await assert.rejects(start(`require('node:fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)`,
-    { startupMs: 180, stopMs: 80 }), /cleanup failed; HOME retained.*forced SIGKILL/s)
+  let pid
+  // sh ignores SIGTERM within milliseconds; a node child under load can still be booting at the
+  // 180 ms deadline, and then dies to SIGTERM with no forced cleanup to test. exec keeps the pid.
+  await assert.rejects(start(undefined, { command: '/bin/sh', args: ['-c', "trap '' TERM; exec sleep 1000"], startupMs: 180, stopMs: 80 }), (e) => {
+    assert.match(e.message, /cleanup failed; HOME retained.*forced SIGKILL/s)
+    pid = ownedPid(e)
+    return true
+  })
   assert.ok(fs.existsSync(home), 'failed cleanup must preserve the synthetic state')
-  absent(Number(fs.readFileSync(pidFile, 'utf8')))
+  absent(pid)
   // This controlled child has no descendants, so the test can explicitly remove its own state.
   fs.rmSync(home, { recursive: true, force: true })
 })

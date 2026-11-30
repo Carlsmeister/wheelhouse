@@ -139,7 +139,8 @@ export async function startServerFixture({ root, home, shell = process.env.SHELL
         throw fail(`cleanup failed; HOME retained: ${e.message}`)
       } finally { console.log(`[server-fixture] final ${a.metadata()} forced=${forced}`) }
     })()
-    const request = async (method, url, body, headers = {}, ms = 1000) => {
+    // Ordinary requests get load margin. Only startup health probes are capped at 1 s, below.
+    const request = async (method, url, body, headers = {}, ms = 10000) => {
       assertAlive()
       try {
         const response = await requestBody(base, method, url, body, headers, Math.min(30000, ms))

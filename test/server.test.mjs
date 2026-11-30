@@ -233,7 +233,7 @@ test('a lead creates a helper on the board, gives it work and gets its answer ba
   const rpc = (body) => {
     // These existing tools wait for shell startup or a helper's result before replying.
     const waiting = body.method === 'tools/call' && ['create_helper', 'wait_for_helpers'].includes(body.params?.name)
-    return fixture.request('POST', '/mcp/t-lead', { jsonrpc: '2.0', ...body }, {}, waiting ? 20000 : 1000)
+    return fixture.request('POST', '/mcp/t-lead', { jsonrpc: '2.0', ...body }, {}, waiting ? 20000 : undefined)
   }
   const mcp = async (method, params) => (await (await rpc({ id: 1, method, params })).json()).result
   const call = (name, args) => mcp('tools/call', { name, arguments: args })

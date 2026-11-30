@@ -77,6 +77,29 @@ test('a save holding a newer revision than the file is accepted above it', async
   assert.equal((await api('PUT', '/api/state', { ...board, revision: r + 10 })).status, 409)
 })
 
+test('a save above the 20 MB limit gets 413 naming the limit and leaves state.json byte-identical', async () => {
+  await api('PUT', '/api/state', board)
+  const before = fs.readFileSync(STATE)
+  const res = await api('PUT', '/api/state', 'x'.repeat(20 * 1024 * 1024 + 1), {}, 30000)
+  assert.equal(res.status, 413)
+  assert.deepEqual(await res.json(), { error: 'request body is larger than the 20 MB limit' })
+  assert.ok(fs.readFileSync(STATE).equals(before))
+})
+
+// POST /api/pty/<id>/<action> is left out: it reads its body only for a live console, through the same readBody and shared catch.
+const ROUTES = [
+  ['/mcp/x', '1 MB'], ['/api/hook/x/Stop', '1 MB'], ['/api/handoff', '64 KB'], ['/api/reveal', '64 KB'],
+  ['/api/scan', '64 KB'], ['/api/diagram', '64 KB'], ['/api/docs', '64 KB'], ['/api/plan', '512 KB'],
+  ['/api/git/x', '256 KB'], ['/api/files/write', '2 MB'], ['/api/visible', '256 KB'], ['/api/loops', '1 MB'],
+]
+test('every route that reads a body without a live console answers 413 above its own limit', async () => {
+  for (const [url, limit] of ROUTES) {
+    const [n, unit] = limit.split(' ')
+    const res = await api('POST', url, 'x'.repeat(n * (unit === 'MB' ? 1024 * 1024 : 1024) + 1), {}, 30000)
+    assert.deepEqual([res.status, await res.json()], [413, { error: `request body is larger than the ${limit} limit` }], url)
+  }
+})
+
 // Last: it replaces the fixture.
 test('the revision survives a server restart', async () => {
   await api('PUT', '/api/state', board)

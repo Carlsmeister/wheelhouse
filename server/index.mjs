@@ -636,12 +636,15 @@ const readBody = (req, limit = 20 * 1024 * 1024) =>
     const chunks = []
     req.on('data', (c) => {
       size += c.length
-      if (size > limit) {
-        reject(new Error('body too large'))
-        req.destroy()
-      } else chunks.push(c)
+      // Keep reading past the limit, holding nothing: a destroyed request never receives its 413.
+      if (size > limit) chunks.length = 0
+      else chunks.push(c)
     })
-    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')))
+    req.on('end', () => {
+      if (size <= limit) return resolve(Buffer.concat(chunks).toString('utf8'))
+      const name = limit % (1024 * 1024) === 0 ? `${limit / 1024 / 1024} MB` : `${limit / 1024} KB`
+      reject(Object.assign(new Error(`request body is larger than the ${name} limit`), { status: 413 }))
+    })
     req.on('error', reject)
   })
 
@@ -1076,7 +1079,7 @@ const server = http.createServer(async (req, res) => {
         if (id === 'read') return json(res, 200, docs.read(cwd, url.searchParams.get('id')))
         return json(res, 200, docs.library(cwd))
       } catch (e) {
-        return json(res, 400, { error: e.message })
+        return json(res, e.status ?? 400, { error: e.message })
       }
     }
     if (route === 'plan' && req.method === 'POST') {
@@ -1134,7 +1137,7 @@ const server = http.createServer(async (req, res) => {
         if (id === 'links') return json(res, 200, files.links(root))
         throw new Error('unknown files call')
       } catch (e) {
-        return json(res, 400, { error: e.message })
+        return json(res, e.status ?? 400, { error: e.message })
       }
     }
     if (route === 'ports') {
@@ -1178,6 +1181,7 @@ const server = http.createServer(async (req, res) => {
   } catch (e) {
     console.error(e)
     if (res.headersSent) return res.destroy()
+    if (e.status === 413) return json(res, 413, { error: e.message })
     return json(res, e instanceof URIError ? 400 : 500, { error: e instanceof URIError ? 'bad url' : 'server error' })
   }
 })

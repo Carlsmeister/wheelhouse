@@ -1330,10 +1330,11 @@ function attachPty(ws, q) {
       s.lastInputAt = Date.now()
       if (s.status === 'done') setStatus(s, 'idle')
       // Claude fires no hook when its question is answered or escaped in the terminal; its hooks set the next status.
-      else if (s.status === 'needs' && s.agent.hooks && (m.d.includes('\r') || m.d === '\x1b')) setStatus(s, 'idle')
-      // Return in the terminal answers the question, as a click on the board does: a menu the CLI
-      // leaves on screen no longer holds prompts. Arrow keys only move its pointer.
-      if (s.ask && m.d.includes('\r')) {
+      // Only a lone Return or Esc counts: a paste that carries Return answers nothing.
+      else if (s.status === 'needs' && s.agent.hooks && (m.d === '\r' || m.d === '\x1b')) setStatus(s, 'idle')
+      // A lone Return in the terminal answers the question, as a click on the board does: a menu the
+      // CLI leaves on screen no longer holds prompts. Arrow keys only move its pointer.
+      if (s.ask && m.d === '\r') {
         s.answered = s.ask.id
         publishAsk(s, null)
       }

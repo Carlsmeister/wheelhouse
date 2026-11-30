@@ -68,3 +68,15 @@ test('a letter typed in the console leaves the question status and its prompt he
   assert.ok(!board.received('c-letter').includes('STILL_HELD'), 'the prompt went in')
   await close('c-letter', ws)
 })
+
+test('a multi-line paste carrying Return leaves the question status and its prompt held', { timeout: 30000 }, async () => {
+  const ws = await claudeAtNeeds('c-paste')
+  key(ws, '\x1b[200~one\rtwo\x1b[201~')
+  assert.equal((await prompt('c-paste', 'STILL_HELD')).status, 200)
+  await sleep(6500) // past the pause after the keystroke
+  const s = await sessionOf('c-paste')
+  assert.equal(s.status, 'needs')
+  assert.equal(s.held, true)
+  assert.ok(!board.received('c-paste').includes('STILL_HELD'), 'the prompt went in')
+  await close('c-paste', ws)
+})

@@ -12,7 +12,11 @@ import { startServerFixture } from './helpers/server-fixture.mjs'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 const BOARD = { version: 1, revision: 3, projects: [], active: null, settings: { yolo: false, fontSize: 13, defaultAgent: 'claude', theme: 'light' }, presets: [] }
-const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+// One project, one workspace and one note: the page draws a canvas. The note's `measured` is saved, so opening saves nothing.
+const PROJECT = os.tmpdir()
+const NOTE = { id: 'n1', type: 'note', position: { x: 100, y: 100 }, style: { width: 180, height: 150 }, data: { text: 'hi', color: '#fff3a8' }, measured: { width: 180, height: 150 } }
+const CANVAS = { ...BOARD, active: PROJECT, projects: [{ path: PROJECT, name: 'proj', activeWs: 'w1', memories: [], openedAt: 1, workspaces: [{ id: 'w1', name: 'Main', nodes: [NOTE], edges: [] }] }] }
+const pause =(ms) => new Promise((resolve) => setTimeout(resolve, ms))
 const puts = (b) => b.responses.filter((r) => r.method === 'PUT')
 const gets = (b) => b.responses.filter((r) => r.method === 'GET')
 const sent = (b) => b.requests.filter((r) => r.method === 'PUT')
@@ -161,4 +165,42 @@ test('a save refused only for a change the server already holds keeps quiet and 
     const board = JSON.parse(readFileSync(a.file, 'utf8'))
     assert.deepEqual(board, { ...JSON.parse(last), revision: 5 })
   } finally { await a.close() }
+})
+
+test('a zoom in another window does not cost this page its next edit', async () => {
+  const a = await openBoard(CANVAS)
+  try {
+    const b = await openPage(a.context, a.server.base)
+    const zoomed = putResponse(a)
+    await a.page.getByTitle('Zoom in').click() // view state only
+    assert.equal((await zoomed).status(), 200)
+    const saved = putResponse(b)
+    await toggle(b).click()
+    await saved
+    await pause(1000)
+    assert.deepEqual(puts(b).map((r) => r.status), [409, 200])
+    assert.equal(await b.page.locator('.toast').filter({ hasText: 'This board was changed in another window' }).count(), 0)
+    assert.equal(JSON.parse(readFileSync(a.file, 'utf8')).settings.theme, 'dark')
+  } finally { await a.close() }
+})
+
+test('a save refused only for another window\'s view saves again without a notice', async () => {
+  const b = await openBoard(CANVAS)
+  try {
+    // another window shows no project, another workspace and its own pan and zoom, and measured the note itself
+    const [project] = CANVAS.projects
+    const [ws] = project.workspaces
+    const view = { ...CANVAS, active: null, projects: [{ ...project, activeWs: 'w2', workspaces: [{ ...ws, viewport: { x: 50, y: 60, zoom: 2 }, nodes: [{ ...NOTE, measured: { width: 200, height: 170 } }] }] }] }
+    const other = await b.server.request('PUT', '/api/state', view)
+    assert.deepEqual(await other.json(), { ok: true, revision: 4 })
+    const saved = putResponse(b)
+    await toggle(b).click()
+    await saved
+    await pause(1000)
+    assert.deepEqual(puts(b).map((r) => r.status), [409, 200])
+    assert.equal(await b.page.locator('.toast').filter({ hasText: 'This board was changed in another window' }).count(), 0)
+    assert.equal(JSON.parse(sent(b).at(-1).body).revision, 4)
+    const board = JSON.parse(readFileSync(b.file, 'utf8'))
+    assert.deepEqual([board.settings.theme, board.active, board.projects[0].activeWs], ['dark', PROJECT, 'w1']) // this page's view overwrites the other's
+  } finally { await b.close() }
 })

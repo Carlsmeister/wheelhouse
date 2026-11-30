@@ -429,6 +429,7 @@ export const useStore = create<S>((set, get) => {
           .getState()
           .then((saved) => {
             boardRevision = revisionOf(saved)
+            lastContent = serverContent(saved)
             const { recovered, ...state } = saved as Partial<S> & { recovered?: string }
             set({ ...migrate(state, get()), loaded: true })
             set((s) => ({ ready: s.liveReady }))
@@ -1005,8 +1006,19 @@ export const useStore = create<S>((set, get) => {
 // The revision this page last loaded or saved; every save sends it, so the server can refuse a stale one.
 let boardRevision = 0
 const revisionOf = (board: Record<string, unknown>) => (typeof board.revision === 'number' ? board.revision : 0)
-// The four keys a board file holds. A key order the two sides do not share reads as a difference, never as a match.
-const boardKeys = (b: Board) => JSON.stringify([b.projects, b.active, b.settings, b.presets])
+// A board without what each window keeps for itself: the project and workspace it shows, its pan and zoom, and React
+// Flow's measured node sizes. A resize stays content: it writes width, height and style too.
+// A key order the two sides do not share reads as a difference, never as a match.
+const contentOf = (b: Board) =>
+  JSON.stringify([
+    b.projects.map(({ activeWs: _a, ...p }) => ({ ...p, workspaces: p.workspaces.map(({ viewport: _v, ...w }) => ({ ...w, nodes: w.nodes.map(({ measured: _m, ...n }) => n) })) })),
+    b.settings,
+    b.presets,
+  ])
+// Settings start empty here, so a key only this page holds counts as a difference rather than merging in.
+const serverContent = (saved: unknown) => contentOf(migrate(saved, { ...useStore.getState(), settings: {} as Settings }))
+// The content this page last loaded, saved or reloaded: a refused save whose server board still holds it lost nothing.
+let lastContent = ''
 const snapshot = () => {
   const { projects, active, settings, presets } = useStore.getState()
   const clean = projects.map((p) => ({
@@ -1032,26 +1044,13 @@ async function save() {
   try {
     const { revision } = await api.putState(body)
     if (typeof revision === 'number') boardRevision = revision
+    lastContent = contentOf(body)
     saveFailures = 0
   } catch (e) {
     const status = (e as { status?: number }).status
     if (status === 409) {
       saveFailures = 0
-      try {
-        const saved = await api.getState()
-        boardRevision = revisionOf(saved)
-        // Two windows apply the same broadcast patch (a console's new session id) and both save it: nothing was lost.
-        // Settings start empty here, so a key only this page holds counts as a difference rather than merging in.
-        if (boardKeys(migrate(saved, { ...useStore.getState(), settings: {} as Settings })) !== boardKeys(body)) {
-          useStore.setState(migrate(saved, useStore.getState()))
-          clearTimeout(saveTimer)
-          saveTimer = undefined
-          dirty = false
-          useStore.getState().notify('This board was changed in another window, so it now shows that version. Your latest changes here were not saved.')
-        }
-      } catch (failure) {
-        retrySave(failure)
-      }
+      await settleStaleSave(body).catch(retrySave)
     } else if (status === 413) {
       saveFailures = 0
       const mb = (new Blob([JSON.stringify(snapshot())]).size / 1024 / 1024).toFixed(1)
@@ -1067,6 +1066,23 @@ async function save() {
       save()
     }
   }
+}
+
+// A save the server refused as stale, judged on content so that another window's pan, zoom or switch costs no edit.
+async function settleStaleSave(body: Board) {
+  const saved = await api.getState()
+  boardRevision = revisionOf(saved)
+  const theirs = serverContent(saved)
+  // Two windows apply the same broadcast patch (a console's new session id) and both save it: nothing was lost.
+  if (theirs === contentOf(body)) return void (lastContent = theirs)
+  // The other window changed only its view: save this board over it straight away, as `save`'s finally does for dirty.
+  if (theirs === lastContent) return void (dirty = true)
+  lastContent = theirs
+  useStore.setState(migrate(saved, useStore.getState()))
+  clearTimeout(saveTimer)
+  saveTimer = undefined
+  dirty = false
+  useStore.getState().notify('This board was changed in another window, so it now shows that version. Your latest changes here were not saved.')
 }
 
 // Try the save again with a growing delay, and tell the user once failures pile up.

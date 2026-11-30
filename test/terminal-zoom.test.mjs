@@ -4,12 +4,19 @@ import { createServer } from 'vite'
 import react from '@vitejs/plugin-react'
 import { chromium } from 'playwright'
 import { fileURLToPath } from 'node:url'
-import { join, relative, resolve } from 'node:path'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { join, relative, resolve, sep } from 'node:path'
 
-let server, browser, context, page
+let server, browser, context, page, cacheDir
 const deniedRequests = new Map()
 const root = fileURLToPath(new URL('..', import.meta.url))
 const text = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'
+// Cold loads wait on Vite's dependency bundling and first transforms. Timed over 8 full-suite runs
+// with one CPU-burning worker per logical CPU (8-CPU M2): the main navigation peaked at 11.4 s and
+// the routing navigation at 8.6 s, so 30 s gives the navigations 2.5x margin. The CodeView click's
+// budget rests on one untimed failure past 5 s in a ninth run, not on a timed maximum.
+// Fixture readiness peaked at 2.1 s and keeps the 5 s default.
+const coldLoadTimeout = 30_000
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 const fixture = (fn, arg) => page.evaluate(({ source, arg }) => {
   const f = window.terminalZoomFixture
@@ -35,7 +42,8 @@ async function restrictFixtureRequests(context, origin) {
     const fixtureModule = path === '/test/fixtures/terminal-zoom/main.tsx'
     const viteRuntime = ['/@vite/client', '/@react-refresh', '/node_modules/vite/dist/client/env.mjs'].includes(path)
     const sourceModule = /^\/(src|shared)\/.*\.(tsx?|m?js|css|svg|woff2?)$/.test(path)
-    const optimizedModule = /^\/node_modules\/\.vite\/deps\/[^/]+\.js$/.test(path)
+    const optimizedPrefix = `/${relative(root, cacheDir).split(sep).join('/')}/deps/`
+    const optimizedModule = path.startsWith(optimizedPrefix) && /^[^/]+\.js$/.test(path.slice(optimizedPrefix.length))
     const terminalAsset = /^\/node_modules\/@xterm\/xterm\/(lib\/xterm\.(mjs|js)|css\/xterm\.css)$/.test(path)
     const fontAsset = /^\/node_modules\/@fontsource-variable\/jetbrains-mono\/(index\.css|files\/[^/]+\.woff2?)$/.test(path)
     const flowStyles = path === '/node_modules/@xyflow/react/dist/style.css'
@@ -67,10 +75,22 @@ async function reports(mode, action) {
   await fixture(f => f.write('\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1016l'))
   return result
 }
+async function closeFixture() {
+  try { await context?.close() }
+  finally {
+    try { await browser?.close() }
+    finally {
+      try { await server?.close() }
+      finally { if (cacheDir) await rm(cacheDir, { recursive: true, force: true }) }
+    }
+  }
+}
 before(async () => {
   try {
     const mutationPackage = process.env.WHEELHOUSE_XTERM_TEST_PACKAGE
-    server = await createServer({ root, configFile: false, plugins: [react()], resolve: { alias: mutationPackage ? [{ find: /^@xterm\/xterm$/, replacement: join(mutationPackage, 'lib/xterm.mjs') }] : [] }, optimizeDeps: { force: true }, server: { host: '127.0.0.1', port: 0, fs: { allow: [root, ...(mutationPackage ? [mutationPackage] : [])] } }, logLevel: 'error' })
+    // Vite deletes and renames its deps cache while optimizing; a shared one breaks a concurrent run's lazy imports.
+    cacheDir = await mkdtemp(join(root, 'node_modules/.vite-terminal-zoom-'))
+    server = await createServer({ root, cacheDir, configFile: false, plugins: [react()], resolve: { alias: mutationPackage ? [{ find: /^@xterm\/xterm$/, replacement: join(mutationPackage, 'lib/xterm.mjs') }] : [] }, server: { host: '127.0.0.1', port: 0, fs: { allow: [root, ...(mutationPackage ? [mutationPackage] : [])] } }, logLevel: 'error' })
     await server.listen()
     browser = await chromium.launch({ headless: true })
     context = await browser.newContext({ viewport: { width: 2600, height: 1900 } })
@@ -79,12 +99,12 @@ before(async () => {
     page = await context.newPage()
     page.setDefaultTimeout(5000)
     await page.addInitScript(() => document.addEventListener('mousedown', event => { window.lastFixturePointer = { x: event.clientX, y: event.clientY } }, true))
-    await page.goto(origin + '/test/fixtures/terminal-zoom/')
+    await page.goto(origin + '/test/fixtures/terminal-zoom/', { timeout: coldLoadTimeout })
     await page.waitForFunction(async () => window.terminalZoomFixture && await window.terminalZoomFixture.ready())
-  } catch (error) { await context?.close(); await browser?.close(); await server?.close(); throw error }
+  } catch (error) { await closeFixture(); throw error }
 })
 after(async () => {
-  await context?.close(); await browser?.close(); await server?.close()
+  await closeFixture()
   assert.deepEqual([...deniedRequests.values()].flat(), [], 'unexpected synthetic-browser requests (URL, method, resource type)')
 })
 
@@ -98,7 +118,7 @@ test('BoardScreen routes native double-clicks without stealing editable selectio
     await restrictFixtureRequests(isolated, origin)
     page = await isolated.newPage()
     page.setDefaultTimeout(5000)
-    await page.goto(origin + '/test/fixtures/terminal-zoom/?routing')
+    await page.goto(origin + '/test/fixtures/terminal-zoom/?routing', { timeout: coldLoadTimeout })
     await page.waitForFunction(async () => window.terminalZoomFixture && await window.terminalZoomFixture.ready())
     const prepare = async zoom => {
       await fixture(f => f.resize(640, 420))
@@ -170,7 +190,7 @@ test('BoardScreen routes native double-clicks without stealing editable selectio
     await t.test('CodeView editor retains native selection and editing', async () => {
       await prepare(.5)
       await fixture(f => f.openCode())
-      await page.locator('.ft-row', { hasText: 'fixture.ts' }).click()
+      await page.locator('.ft-row', { hasText: 'fixture.ts' }).click({ timeout: coldLoadTimeout })
       const word = page.locator('.cm-line').filter({ hasText: 'syntheticWord' })
       await word.dblclick({ position: { x: 75, y: 8 } })
       assert.equal(await page.evaluate(() => getSelection()?.toString()), 'syntheticWord')

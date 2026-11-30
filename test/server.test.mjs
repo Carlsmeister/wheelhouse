@@ -11,18 +11,17 @@ import { fileURLToPath } from 'node:url'
 import WebSocket from 'ws'
 import { readConversation, readTranscript } from '../server/transcript.mjs'
 import { parseAsk } from '../shared/prompts.js'
+import { startServerFixture } from './helpers/server-fixture.mjs'
+import { plain, waitForMenu, waitForShell } from './helpers/server-readiness.mjs'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
-const PORT = 4399
-const BASE = `http://127.0.0.1:${PORT}`
 const HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'vibeboard-test-'))
-let server
+let fixture
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const api = (method, url, body, headers = {}) =>
-  fetch(BASE + url, { method, headers: { 'content-type': 'application/json', ...headers }, body: body && JSON.stringify(body) })
+  fixture.request(method, url, body, headers)
 const sessions = async () => (await api('GET', '/api/sessions')).json()
-const plain = (text) => text.replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]/g, '')
 const until = async (fn, ms = 8000) => {
   const t0 = Date.now()
   while (Date.now() - t0 < ms) {
@@ -31,34 +30,39 @@ const until = async (fn, ms = 8000) => {
   }
   return false
 }
-const openShell = (id, cwd = HOME) =>
+const openShell = (id, cwd = HOME, rows = 24) =>
   new Promise((resolve, reject) => {
-    const ws = new WebSocket(`ws://127.0.0.1:${PORT}/ws/pty?id=${id}&agent=shell&cwd=${encodeURIComponent(cwd)}&cols=80&rows=24`, { origin: 'http://localhost:5173' })
+    const ws = new WebSocket(`ws://127.0.0.1:${fixture.port}/ws/pty?id=${id}&agent=shell&cwd=${encodeURIComponent(cwd)}&cols=80&rows=${rows}`, { origin: 'http://localhost:5173' })
     ws.on('open', () => resolve(ws))
     ws.on('error', reject)
   })
-const tail = async (id) => (await (await api('POST', `/api/pty/${id}/tail`, { chars: 4000 })).json()).text
+const tail = async (id, chars = 4000) => (await (await api('POST', `/api/pty/${id}/tail`, { chars })).json()).text
+const shellReady = (ws, id) => waitForShell({ ws, id, tail, assertAlive: fixture.assertAlive, diagnostics: fixture.diagnostics })
+// A slow start, as under load: the console reads nothing until `probes` readiness probes wait in its input.
+const slowStart = async (ws, id, probes = 6) => {
+  const signal = (name) => api('POST', `/api/pty/${id}/signal`, { signal: name })
+  await signal('SIGSTOP')
+  let sent = 0
+  return { send: (d, cb) => ws.send(d, (e) => (e || ++sent !== probes ? cb(e) : signal('SIGCONT').then(() => cb(), cb))) }
+}
 
 before(async () => {
   // Pretend the server was launched from inside a Claude Code session. Consoles run zsh, the Mac's own
   // shell, whatever shell the tests run from: bash 3.2 (CI) cannot take a pasted multi-line brief.
   const SHELL = fs.existsSync('/bin/zsh') ? '/bin/zsh' : process.env.SHELL
-  const env = { ...process.env, SHELL, PORT: String(PORT), HOME, CLAUDECODE: '1', CLAUDE_CODE_CHILD_SESSION: '1', WHEELHOUSE_NO_LLM: '1' }
-  server = spawn(process.execPath, [path.join(ROOT, 'server/index.mjs')], { env, stdio: 'ignore' })
-  assert.ok(await until(async () => (await fetch(BASE + '/api/sessions').catch(() => null))?.ok), 'server did not start')
+  fixture = await startServerFixture({ root: ROOT, home: HOME, shell: SHELL })
 })
 
 after(async () => {
   // The server and its shells write to HOME until they are gone: removing it earlier races them.
-  const gone = new Promise((r) => server.once('exit', r))
-  server.kill('SIGTERM')
-  await gone
+  if (!fixture) return // Startup failure reports its cleanup; retain HOME for diagnostics.
+  await fixture.stop()
   fs.rmSync(HOME, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
 })
 
 // A raw request: fetch() would not let a test set Sec-Fetch-Site, as no page can.
 const status = (method, url, headers) =>
-  new Promise((resolve, reject) => http.request(BASE + url, { method, headers }, (res) => (res.resume(), resolve(res.statusCode))).on('error', reject).end())
+  api(method, url, undefined, headers).then((res) => res.status)
 
 test('rejects foreign origins and hosts', async () => {
   assert.equal((await api('GET', '/api/sessions', undefined, { origin: 'https://evil.example' })).status, 403)
@@ -69,13 +73,13 @@ test('rejects foreign origins and hosts', async () => {
   assert.equal(await status('GET', '/api/sessions', {}), 200) // the hooks' curl sends neither
   assert.equal(await status('GET', '/', { 'sec-fetch-site': 'cross-site' }) === 403, false) // the page itself may be linked to
   assert.equal(await status('GET', '/api/pty/nope/stop', {}), 404)
-  const ws = new WebSocket(`ws://127.0.0.1:${PORT}/ws/pty?id=x&agent=shell`, { origin: 'https://evil.example' })
+  const ws = new WebSocket(`ws://127.0.0.1:${fixture.port}/ws/pty?id=x&agent=shell`, { origin: 'https://evil.example' })
   const err = await new Promise((r) => ws.on('error', r))
   assert.ok(err)
 })
 
 test('malformed URLs and hostile WebSocket messages do not take the server down', async () => {
-  const get = (p) => new Promise((resolve) => http.get({ host: '127.0.0.1', port: PORT, path: p }, (res) => resolve(res.statusCode)).on('error', () => resolve(0)))
+  const get = (p) => api('GET', p).then((res) => res.status)
   assert.equal(await get('/%'), 400)
   assert.ok((await get('//')) >= 400)
   const ws = await openShell('t-hostile')
@@ -84,7 +88,7 @@ test('malformed URLs and hostile WebSocket messages do not take the server down'
   ws.send('[1]')
   ws.send(JSON.stringify({ t: 'r', cols: -5, rows: 'x' }))
   // Re-attach to the live session with nonsense dimensions.
-  const again = new WebSocket(`ws://127.0.0.1:${PORT}/ws/pty?id=t-hostile&agent=shell&cols=-5&rows=0`, { origin: 'http://localhost:5173' })
+  const again = new WebSocket(`ws://127.0.0.1:${fixture.port}/ws/pty?id=t-hostile&agent=shell&cols=-5&rows=0`, { origin: 'http://localhost:5173' })
   await new Promise((r) => again.on('open', r))
   await sleep(300)
   assert.ok((await sessions()).some((s) => s.id === 't-hostile'), 'server died or lost the console')
@@ -94,7 +98,7 @@ test('malformed URLs and hostile WebSocket messages do not take the server down'
 })
 
 test('a console for a folder that is gone is refused, not opened in $HOME', { timeout: 5000 }, async () => {
-  const ws = new WebSocket(`ws://127.0.0.1:${PORT}/ws/pty?id=t-gone&agent=shell&cwd=${encodeURIComponent(path.join(HOME, 'no-such-dir'))}`, { origin: 'http://localhost:5173' })
+  const ws = new WebSocket(`ws://127.0.0.1:${fixture.port}/ws/pty?id=t-gone&agent=shell&cwd=${encodeURIComponent(path.join(HOME, 'no-such-dir'))}`, { origin: 'http://localhost:5173' })
   let text = ''
   ws.on('message', (d) => (text += d))
   await new Promise((r) => ws.on('close', r))
@@ -103,7 +107,7 @@ test('a console for a folder that is gone is refused, not opened in $HOME', { ti
 })
 
 test('an account profile name cannot point outside the profiles folder', async () => {
-  const ws = new WebSocket(`ws://127.0.0.1:${PORT}/ws/pty?id=t-prof&agent=shell&cwd=${encodeURIComponent(HOME)}&profile=..%2F..%2Fetc`, { origin: 'http://localhost:5173' })
+  const ws = new WebSocket(`ws://127.0.0.1:${fixture.port}/ws/pty?id=t-prof&agent=shell&cwd=${encodeURIComponent(HOME)}&profile=..%2F..%2Fetc`, { origin: 'http://localhost:5173' })
   let said = ''
   ws.on('message', (m) => (said += m))
   await new Promise((r) => ws.on('close', r))
@@ -113,7 +117,7 @@ test('an account profile name cannot point outside the profiles folder', async (
 
 test('prompts sent back to back reach the console as separate prompts', async () => {
   const ws = await openShell('t-queue')
-  await sleep(800)
+  await shellReady(ws, 't-queue')
   await Promise.all([api('POST', '/api/pty/t-queue/input', { prompt: 'echo QA_$((1+1))' }), api('POST', '/api/pty/t-queue/input', { prompt: 'echo QB_$((2+2))' })])
   assert.ok(await until(async () => /QA_2\s[\s\S]*QB_4/.test(await tail('t-queue'))), 'both prompts should run')
   assert.ok(!(await tail('t-queue')).includes('QA_2echo'), 'prompts fused into one line')
@@ -134,26 +138,23 @@ test('loop input is validated', async () => {
 })
 
 test('serves the built app and refuses path traversal', { skip: !fs.existsSync(path.join(ROOT, 'dist/index.html')) && 'run npm run build first' }, async () => {
-  assert.match(await (await fetch(BASE + '/')).text(), /<div id="root">/)
-  assert.match(await (await fetch(BASE + '/some/client/route')).text(), /<div id="root">/, 'SPA fallback')
+  assert.match(await (await api('GET', '/')).text(), /<div id="root">/)
+  assert.match(await (await api('GET', '/some/client/route')).text(), /<div id="root">/, 'SPA fallback')
   // A plain ".." is normalised by the URL parser; "..%2f" survives it and only becomes "../" once decoded.
-  const status = await new Promise((resolve) =>
-    http.get({ host: '127.0.0.1', port: PORT, path: '/..%2fdist-evil/x' }, (res) => resolve(res.statusCode)),
-  )
-  assert.equal(status, 403)
+  assert.equal(await status('GET', '/..%2fdist-evil/x', {}), 403)
 })
 
 test('state round-trips and garbage is refused', async () => {
   assert.equal((await api('PUT', '/api/state', { projects: [], active: null })).status, 200)
   assert.deepEqual(await (await api('GET', '/api/state')).json(), { projects: [], active: null })
-  const bad = await fetch(BASE + '/api/state', { method: 'PUT', body: '{not json' })
+  const bad = await api('PUT', '/api/state', '{not json')
   assert.equal(bad.status, 500)
   assert.deepEqual(await (await api('GET', '/api/state')).json(), { projects: [], active: null })
 })
 
 test('shell console runs commands and hooks drive status', async () => {
   const ws = await openShell('t-shell')
-  await sleep(800)
+  await shellReady(ws, 't-shell')
   ws.send(JSON.stringify({ t: 'i', d: 'echo VB_$((40+2))_[$CLAUDECODE$CLAUDE_CODE_CHILD_SESSION]\r' }))
   assert.ok(await until(async () => (await tail('t-shell')).includes('VB_42_[]')), 'echo output missing or Claude session env leaked into the console')
 
@@ -196,15 +197,22 @@ test("Claude's sub-agents show on their console while they run", async () => {
 
 test('a hand-off carries one console\'s work to another as a prompt', async () => {
   const a = await openShell('t-from')
-  const b = await openShell('t-to')
-  await sleep(800)
+  // zsh draws only the last screenful of a pasted block, and redraws it with a code between letters.
+  // The brief quotes up to 2000 characters of A's history: B gets the server's tallest screen, and
+  // its whole buffer is read.
+  const b = await openShell('t-to', HOME, 300)
+  const shown = async () => plain(await tail('t-to', 1e6))
+  // Probes that queue while A starts land in A's history, which the brief quotes.
+  await Promise.all([shellReady(await slowStart(a, 't-from'), 't-from'), shellReady(await slowStart(b, 't-to'), 't-to')])
+  const ran = new Set(plain(await tail('t-from', 1e6)).split(/[\r\n]+/).filter((line) => /^WH_READY_[0-9a-f]{12}$/.test(line)))
+  assert.ok(ran.size >= 6, `the slow start never happened: only ${ran.size} probes queued in t-from, so this test no longer covers a brief that quotes them`)
   a.send(JSON.stringify({ t: 'i', d: 'echo WORK_$((20+3))_DONE\r' }))
   assert.ok(await until(async () => (await tail('t-from')).includes('WORK_23_DONE')))
   const handoff = (body) => api('POST', '/api/handoff', { from: 't-from', to: 't-to', fromName: 'Maya', toName: 'Otto', ...body })
   assert.equal((await handoff({})).status, 200)
   // The brief arrives as one bracketed paste; the shell echoes it back.
   // Read as text: a zsh that highlights pasted text puts a colour code between every letter.
-  const arrived = await until(async () => /Hand-off from Maya[\s\S]*WORK_23_DONE/.test(plain(await tail('t-to'))))
+  const arrived = await until(async () => /Hand-off from Maya[\s\S]*WORK_23_DONE/.test(await shown()))
   assert.ok(arrived, `brief never reached the next console. It shows: ${JSON.stringify(plain(await tail('t-to')).slice(-500))}`)
   assert.equal((await (await handoff({})).json()).duplicate, true, 'a second tab firing the same hand-off is ignored')
   assert.equal((await handoff({ to: 'nope', toName: 'Ghost' })).status, 409)
@@ -212,7 +220,7 @@ test('a hand-off carries one console\'s work to another as a prompt', async () =
   // forwarding sends what A said word for word; a reviewer that approved sends no feedback back.
   assert.equal((await (await handoff({ mode: 'reply', pattern: 'NOT_THERE' })).json()).sent, false)
   assert.equal((await (await handoff({ mode: 'reply', pattern: 'work_23' })).json()).sent, true)
-  assert.ok(await until(async () => /Maya just replied:[\s\S]*WORK_23_DONE/.test(plain(await tail('t-to')))), 'forwarded reply never arrived')
+  assert.ok(await until(async () => /Maya just replied:[\s\S]*WORK_23_DONE/.test(await shown())), 'forwarded reply never arrived')
   a.send(JSON.stringify({ t: 'i', d: 'echo APPROVED\r' }))
   assert.ok(await until(async () => /\nAPPROVED/.test(await tail('t-from'))))
   assert.equal((await (await handoff({ mode: 'feedback' })).json()).approved, true)
@@ -224,7 +232,11 @@ test('a hand-off carries one console\'s work to another as a prompt', async () =
 
 test('a lead creates a helper on the board, gives it work and gets its answer back', { timeout: 30000 }, async () => {
   const lead = await openShell('t-lead')
-  const rpc = (body) => api('POST', '/mcp/t-lead', { jsonrpc: '2.0', ...body })
+  const rpc = (body) => {
+    // These existing tools wait for shell startup or a helper's result before replying.
+    const waiting = body.method === 'tools/call' && ['create_helper', 'wait_for_helpers'].includes(body.params?.name)
+    return fixture.request('POST', '/mcp/t-lead', { jsonrpc: '2.0', ...body }, {}, waiting ? 20000 : undefined)
+  }
   const mcp = async (method, params) => (await (await rpc({ id: 1, method, params })).json()).result
   const call = (name, args) => mcp('tools/call', { name, arguments: args })
   assert.equal((await mcp('initialize', { protocolVersion: '2025-06-18' })).serverInfo.name, 'wheelhouse')
@@ -234,7 +246,7 @@ test('a lead creates a helper on the board, gives it work and gets its answer ba
   const unseen = await call('create_helper', { name: 'Echo', task: 'x', agent: 'shell' })
   assert.ok(unseen.isError && /window is closed/.test(unseen.content[0].text), 'with no window open nobody would see the helper')
 
-  const events = new WebSocket(`ws://127.0.0.1:${PORT}/ws/events`, { origin: 'http://localhost:5173' })
+  const events = new WebSocket(`ws://127.0.0.1:${fixture.port}/ws/events`, { origin: 'http://localhost:5173' })
   const seen = []
   events.on('message', (m) => seen.push(JSON.parse(String(m))))
   await new Promise((r) => events.on('open', r))
@@ -333,7 +345,7 @@ test('the git panel saves a snapshot, publishes the branch and pulls', async () 
 
 test('kill escalates past processes that ignore SIGHUP', async () => {
   const ws = await openShell('t-stubborn')
-  await sleep(800)
+  await shellReady(ws, 't-stubborn')
   // exec: the PTY's own process becomes one that ignores SIGHUP and SIGTERM, exactly like Claude Code.
   ws.send(JSON.stringify({ t: 'i', d: `exec node -e "process.on('SIGHUP',()=>{});process.on('SIGTERM',()=>{});setInterval(()=>{},1e3)"\r` }))
   await sleep(1200)
@@ -443,12 +455,14 @@ test('a question is only answered while it is still the one on screen', async ()
   const ws = await openShell('choose-1')
   const answer = (askId, index) => api('POST', '/api/pty/choose-1/choose', { askId, index })
   assert.equal((await answer('nothing-asked', 0)).status, 409) // no menu on screen
+  await shellReady(ws, 'choose-1')
 
   const menu = 'Do you want to proceed?\\n❯ 1. Yes\\n  2. No\\n'
   ws.send(JSON.stringify({ t: 'i', d: `clear; printf '${menu}'; cat >/dev/null\r` }))
   const ask = parseAsk('Do you want to proceed?\n❯ 1. Yes\n  2. No\n')
   assert.ok(await until(async () => (await tail('choose-1')).includes('2. No'))) // printed, before going further
-  await sleep(300)
+  // Printed text can run ahead of the server's own screen: wait until it sees the question.
+  await waitForMenu({ answer, askId: ask.id, assertAlive: fixture.assertAlive, diagnostics: fixture.diagnostics })
 
   assert.equal((await answer('another-question', 0)).status, 409)
   assert.equal((await answer(ask.id, 9)).status, 400)

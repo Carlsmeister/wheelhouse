@@ -30,14 +30,21 @@ const until = async (fn, ms = 8000) => {
   }
   return false
 }
-const openShell = (id, cwd = HOME) =>
+const openShell = (id, cwd = HOME, rows = 24) =>
   new Promise((resolve, reject) => {
-    const ws = new WebSocket(`ws://127.0.0.1:${fixture.port}/ws/pty?id=${id}&agent=shell&cwd=${encodeURIComponent(cwd)}&cols=80&rows=24`, { origin: 'http://localhost:5173' })
+    const ws = new WebSocket(`ws://127.0.0.1:${fixture.port}/ws/pty?id=${id}&agent=shell&cwd=${encodeURIComponent(cwd)}&cols=80&rows=${rows}`, { origin: 'http://localhost:5173' })
     ws.on('open', () => resolve(ws))
     ws.on('error', reject)
   })
-const tail = async (id) => (await (await api('POST', `/api/pty/${id}/tail`, { chars: 4000 })).json()).text
+const tail = async (id, chars = 4000) => (await (await api('POST', `/api/pty/${id}/tail`, { chars })).json()).text
 const shellReady = (ws, id) => waitForShell({ ws, id, tail, assertAlive: fixture.assertAlive, diagnostics: fixture.diagnostics })
+// A slow start, as under load: the console reads nothing until `probes` readiness probes wait in its input.
+const slowStart = async (ws, id, probes = 6) => {
+  const signal = (name) => api('POST', `/api/pty/${id}/signal`, { signal: name })
+  await signal('SIGSTOP')
+  let sent = 0
+  return { send: (d, cb) => ws.send(d, (e) => (e || ++sent !== probes ? cb(e) : signal('SIGCONT').then(() => cb(), cb))) }
+}
 
 before(async () => {
   // Pretend the server was launched from inside a Claude Code session. Consoles run zsh, the Mac's own
@@ -190,15 +197,20 @@ test("Claude's sub-agents show on their console while they run", async () => {
 
 test('a hand-off carries one console\'s work to another as a prompt', async () => {
   const a = await openShell('t-from')
-  const b = await openShell('t-to')
-  await Promise.all([shellReady(a, 't-from'), shellReady(b, 't-to')])
+  // zsh draws only the last screenful of a pasted block, and redraws it with a code between letters.
+  // The brief quotes up to 2000 characters of A's history: B gets the server's tallest screen, and
+  // its whole buffer is read.
+  const b = await openShell('t-to', HOME, 300)
+  const shown = async () => plain(await tail('t-to', 1e6))
+  // Probes that queue while A starts land in A's history, which the brief quotes.
+  await Promise.all([shellReady(await slowStart(a, 't-from'), 't-from'), shellReady(await slowStart(b, 't-to'), 't-to')])
   a.send(JSON.stringify({ t: 'i', d: 'echo WORK_$((20+3))_DONE\r' }))
   assert.ok(await until(async () => (await tail('t-from')).includes('WORK_23_DONE')))
   const handoff = (body) => api('POST', '/api/handoff', { from: 't-from', to: 't-to', fromName: 'Maya', toName: 'Otto', ...body })
   assert.equal((await handoff({})).status, 200)
   // The brief arrives as one bracketed paste; the shell echoes it back.
   // Read as text: a zsh that highlights pasted text puts a colour code between every letter.
-  const arrived = await until(async () => /Hand-off from Maya[\s\S]*WORK_23_DONE/.test(plain(await tail('t-to'))))
+  const arrived = await until(async () => /Hand-off from Maya[\s\S]*WORK_23_DONE/.test(await shown()))
   assert.ok(arrived, `brief never reached the next console. It shows: ${JSON.stringify(plain(await tail('t-to')).slice(-500))}`)
   assert.equal((await (await handoff({})).json()).duplicate, true, 'a second tab firing the same hand-off is ignored')
   assert.equal((await handoff({ to: 'nope', toName: 'Ghost' })).status, 409)
@@ -206,7 +218,7 @@ test('a hand-off carries one console\'s work to another as a prompt', async () =
   // forwarding sends what A said word for word; a reviewer that approved sends no feedback back.
   assert.equal((await (await handoff({ mode: 'reply', pattern: 'NOT_THERE' })).json()).sent, false)
   assert.equal((await (await handoff({ mode: 'reply', pattern: 'work_23' })).json()).sent, true)
-  assert.ok(await until(async () => /Maya just replied:[\s\S]*WORK_23_DONE/.test(plain(await tail('t-to')))), 'forwarded reply never arrived')
+  assert.ok(await until(async () => /Maya just replied:[\s\S]*WORK_23_DONE/.test(await shown())), 'forwarded reply never arrived')
   a.send(JSON.stringify({ t: 'i', d: 'echo APPROVED\r' }))
   assert.ok(await until(async () => /\nAPPROVED/.test(await tail('t-from'))))
   assert.equal((await (await handoff({ mode: 'feedback' })).json()).approved, true)

@@ -20,22 +20,29 @@ async function within(deadline, label, fn) {
 // Proves the shell executes input: initial idle, session presence or an open WebSocket do not.
 export async function waitForShell({ ws, id, tail, assertAlive, diagnostics, timeoutMs = 15000 }) {
   const deadline = performance.now() + timeoutMs
-  const token = randomBytes(6).toString('hex')
-  const marker = `WH_READY_${token}`
-  // printf joins the fragments, so only executed output holds the marker, never the echoed command.
-  // The leading newline keeps a prompt or echo from prefixing the marker line.
-  const probe = JSON.stringify({ t: 'i', d: `printf '\\n%s_%s\\n' WH_READY ${token}\r` })
+  const markers = []
   let last = ''
   const fail = (message) => new Error(`shell ${id} ${message}\nlast tail: ${JSON.stringify(plain(String(last)).slice(-500))}\n${diagnostics()}`)
   for (;;) {
     assertAlive() // its error already carries the fixture diagnostics
     if (!remaining(deadline)) throw fail('readiness timed out')
+    const lines = plain(String(last)).split(/[\r\n]+/)
     try {
-      await within(deadline, 'probe send', () => new Promise((resolve, reject) => ws.send(probe, (e) => (e ? reject(e) : resolve()))))
+      // Until a probe runs, an earlier one may have been dropped: send another, with its own marker.
+      // Once one runs, the shell reads its input in order, so the later ones are only queued.
+      if (!markers.some((m) => lines.includes(m))) {
+        const token = randomBytes(6).toString('hex')
+        markers.push(`WH_READY_${token}`)
+        // printf joins the fragments, so only executed output holds the marker, never the echoed command.
+        // The leading newline keeps a prompt or echo from prefixing the marker line.
+        const probe = JSON.stringify({ t: 'i', d: `printf '\\n%s_%s\\n' WH_READY ${token}\r` })
+        await within(deadline, 'probe send', () => new Promise((resolve, reject) => ws.send(probe, (e) => (e ? reject(e) : resolve()))))
+      }
       await pause(Math.min(CADENCE_MS, remaining(deadline)))
       last = await within(deadline, 'tail', () => tail(id))
     } catch (e) { throw fail(e.message) }
-    if (plain(String(last)).split(/[\r\n]+/).includes(marker)) return
+    // Ready once the last probe sent has run: no probe input is left for the shell to read.
+    if (plain(String(last)).split(/[\r\n]+/).includes(markers.at(-1))) return
   }
 }
 

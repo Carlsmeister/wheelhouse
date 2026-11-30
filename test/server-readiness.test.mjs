@@ -10,29 +10,38 @@ const elapsed = async (fn) => { const t0 = Date.now(); await fn(); return Date.n
 // A console as this fixture reaches it: ws.send(json, callback) types raw input into the PTY and
 // tail(id) returns the raw buffer, prompt and echo included. A probe that runs is executed by a real
 // /bin/sh, so these tests never restate the probe's format. shape() rewrites what the shell prints.
-const fakeShell = ({ drop = 0, run = true, shape = (out) => out, hangSend = false, hangTail = false } = {}) => {
+// slowStart: n models a shell that starts late, as under load: it reads nothing until n probes wait
+// in its input, then runs one waiting line per tail read.
+const fakeShell = ({ drop = 0, run = true, shape = (out) => out, hangSend = false, hangTail = false, slowStart = 0 } = {}) => {
   const sent = []
+  const waiting = []
+  let started = !slowStart
   let buf = `${ESC}[?2004h%${ESC}[0m `
+  const execute = (d) => {
+    const command = d.replace(/\r$/, '')
+    buf += `${command}\r\n${ESC}[?2004l`
+    if (run) buf += shape(execFileSync('/bin/sh', ['-c', command], { encoding: 'utf8' })).replace(/\n/g, `\r\n${ESC}[0m`)
+    buf += `${ESC}[?2004h%${ESC}[0m `
+  }
   const ws = {
     send(data, callback) {
       if (hangSend) return
       const { t, d } = JSON.parse(data)
       assert.equal(t, 'i')
       sent.push(d)
-      if (sent.length > drop) {
-        const command = d.replace(/\r$/, '')
-        buf += `${command}\r\n${ESC}[?2004l`
-        if (run) buf += shape(execFileSync('/bin/sh', ['-c', command], { encoding: 'utf8' })).replace(/\n/g, `\r\n${ESC}[0m`)
-        buf += `${ESC}[?2004h%${ESC}[0m `
-      }
+      if (sent.length > drop) waiting.push(d)
+      if (!slowStart) while (waiting.length) execute(waiting.shift())
       callback()
     },
   }
   const tail = async (id) => {
     assert.equal(id, 't-fake')
-    return hangTail ? new Promise(() => {}) : buf
+    if (hangTail) return new Promise(() => {})
+    started ||= waiting.length >= slowStart
+    if (started && waiting.length) execute(waiting.shift())
+    return buf
   }
-  return { sent, args: (extra) => ({ ws, id: 't-fake', tail, assertAlive: () => {}, diagnostics: () => DIAGNOSTICS, ...extra }) }
+  return { sent, waiting, args: (extra) => ({ ws, id: 't-fake', tail, assertAlive: () => {}, diagnostics: () => DIAGNOSTICS, ...extra }) }
 }
 
 test('ANSI-prefixed complete marker output makes the shell ready', async () => {
@@ -68,7 +77,16 @@ test('a dropped initial probe is retried until one runs', async () => {
   const shell = fakeShell({ drop: 2 })
   await waitForShell(shell.args())
   assert.ok(shell.sent.length >= 3)
-  assert.equal(new Set(shell.sent).size, 1, 'a retry repeats the same harmless probe')
+  assert.equal(new Set(shell.sent).size, shell.sent.length, 'each retry carries its own marker')
+})
+
+// Under load the probes sent while the shell starts all run later. Returning at the first marker
+// would let the rest run into the test's own input and output.
+test('a slow-starting shell runs every probe it was sent before the wait returns', async () => {
+  const shell = fakeShell({ slowStart: 4 })
+  await waitForShell(shell.args())
+  assert.equal(shell.waiting.length, 0, 'probe input is still waiting in the shell')
+  assert.equal(shell.sent.length, 4, 'no probe is sent once one has run')
 })
 
 test('a shell that never executes times out within its deadline', async () => {

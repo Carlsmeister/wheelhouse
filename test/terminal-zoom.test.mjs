@@ -11,9 +11,10 @@ let server, browser, context, page, cacheDir
 const deniedRequests = new Map()
 const root = fileURLToPath(new URL('..', import.meta.url))
 const text = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'
-// Cold loads wait on Vite's dependency bundling and first transforms. With one CPU-burning worker
-// per logical CPU under the full suite (8-CPU M2, 8 runs), setup navigation took up to 11.4 s and
-// CodeStudio's lazy load up to 3.5 s, once over 5 s. 30 s keeps 2.5x margin over the slowest.
+// Cold loads wait on Vite's dependency bundling and first transforms. Timed over 8 full-suite runs
+// with one CPU-burning worker per logical CPU (8-CPU M2): the main navigation peaked at 11.4 s and
+// the routing navigation at 8.6 s, so 30 s gives the navigations 2.5x margin. The CodeView click's
+// budget rests on one untimed failure past 5 s in a ninth run, not on a timed maximum.
 // Fixture readiness peaked at 2.1 s and keeps the 5 s default.
 const coldLoadTimeout = 30_000
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))

@@ -1,6 +1,7 @@
 // Wheelhouse local server: owns the PTYs (they outlive browser reloads),
 // receives Claude Code hook events for console status, persists board state.
 import { cleanEnv } from './childenv.mjs'
+import { randomBytes, timingSafeEqual } from 'node:crypto'
 import http from 'node:http'
 import net from 'node:net'
 import fs from 'node:fs'
@@ -241,20 +242,20 @@ const LEAD_PROMPT =
 // Folders outside the project the person connected: the agent may work in them and knows they are there.
 const foldersPrompt = (dirs) => `The user connected these folders of their own, outside this project: ${dirs.join(', ')}. Look there when they mention their notes or earlier work.`
 
-function commandFor(agent, { id, sessionId, resume, yolo, lead, dirs = [] }) {
+function commandFor(agent, { id, sessionId, resume, yolo, leadSecret, dirs = [] }) {
   const parts = [agent.cmd]
   if (agent.addDir) for (const d of dirs) parts.push(agent.addDir, d)
   if (agent.id === 'claude') {
     if (resume && UUID.test(resume)) parts.push('--resume', resume)
     else if (sessionId && UUID.test(sessionId)) parts.push('--session-id', sessionId)
     parts.push('--settings', HOOKS_FILE)
-    // A lead gets the team tools (helpers.mjs), pre-approved: asking leave for each helper defeats the point.
-    // The system-prompt line is what makes it reach for them unprompted, over other ways to run agents.
-    if (lead) {
-      const config = { mcpServers: { wheelhouse: { type: 'http', url: `http://127.0.0.1:${PORT}/mcp/${id}` } } }
+    // A lead gets the team tools (helpers.mjs) at an address carrying its own secret, pre-approved: asking
+    // leave for each helper defeats the point. The system-prompt line makes it reach for them unprompted.
+    if (leadSecret) {
+      const config = { mcpServers: { wheelhouse: { type: 'http', url: `http://127.0.0.1:${PORT}/mcp/${id}/${leadSecret}` } } }
       parts.push('--mcp-config', JSON.stringify(config), '--allowedTools', 'mcp__wheelhouse')
     }
-    const told = [lead && LEAD_PROMPT, dirs.length && foldersPrompt(dirs)].filter(Boolean).join('\n\n')
+    const told = [leadSecret && LEAD_PROMPT, dirs.length && foldersPrompt(dirs)].filter(Boolean).join('\n\n')
     if (told) parts.push('--append-system-prompt', told)
     if (yolo) parts.push('--dangerously-skip-permissions')
   } else if (agent.id === 'codex' && yolo) {
@@ -307,8 +308,10 @@ function spawnSession({ id, agentId, cwd, cols, rows, sessionId, resume, yolo, l
   // A profile's first run finds an empty folder, and the CLI asks to sign in right there in the console.
   const account = profile && agent.configEnv ? { [agent.configEnv]: path.join(PROFILES_DIR, profile) } : {}
   for (const d of Object.values(account)) fs.mkdirSync(d, { recursive: true })
+  // Only a Claude console is made a lead; its secret lives in memory and dies with the session.
+  const leadSecret = lead && agent.id === 'claude' ? randomBytes(32).toString('hex') : null
   // Agents run through a login+interactive shell so they see the same PATH as iTerm.
-  const args = agent.cmd ? ['-lic', `exec ${commandFor(agent, { id, sessionId, resume, yolo, lead, dirs })}`] : ['-l']
+  const args = agent.cmd ? ['-lic', `exec ${commandFor(agent, { id, sessionId, resume, yolo, leadSecret, dirs })}`] : ['-l']
   const p = pty.spawn(SHELL, args, {
     name: 'xterm-256color',
     cols: cols || 100,
@@ -317,7 +320,7 @@ function spawnSession({ id, agentId, cwd, cols, rows, sessionId, resume, yolo, l
     env: { ...CLEAN_ENV, ...account, WHEELHOUSE_ID: id, COLORTERM: 'truecolor', TERM_PROGRAM: 'wheelhouse' },
   })
   const screen = new headless.Terminal({ cols: cols || 100, rows: rows || 30, scrollback: 0, allowProposedApi: true })
-  const s = { id, agent, cwd: dir, yolo: !!yolo, profile, pty: p, screen, ask: null, activity: null, outbox: '', flushTimer: null, unacked: new Map(), paused_output: false, stallTimer: null, buf: '', status: 'idle', statusAt: Date.now(), clients: new Set(), paused: false, idleTimer: null, quietUntil: 0, lastInputAt: 0, lastOutputAt: 0, subagents: new Map() }
+  const s = { id, agent, cwd: dir, yolo: !!yolo, lead: !!leadSecret, leadSecret, profile, pty: p, screen, ask: null, activity: null, outbox: '', flushTimer: null, unacked: new Map(), paused_output: false, stallTimer: null, buf: '', status: 'idle', statusAt: Date.now(), clients: new Set(), paused: false, idleTimer: null, quietUntil: 0, lastInputAt: 0, lastOutputAt: 0, subagents: new Map() }
   p.onData((d) => {
     s.buf = s.buf.length + d.length > MAX_BUF ? (s.buf + d).slice(-MAX_BUF) : s.buf + d
     s.lastOutputAt = Date.now()
@@ -514,7 +517,8 @@ const helpers = createHelpers({
   broadcast,
   lastWords,
   hasWindow: () => [...eventClients].some((c) => c.readyState === 1),
-  agentIds: AGENTS.map((a) => a.id),
+  // A helper is always an agent CLI, never a plain shell.
+  agentIds: AGENTS.filter((a) => a.cmd).map((a) => a.id),
 })
 
 // ---------- helpers ----------
@@ -892,6 +896,12 @@ function serveStatic(url, res) {
 }
 
 // ---------- HTTP API ----------
+function holdsLeadSecret(s, given) {
+  if (!s?.lead || typeof given !== 'string') return false
+  const want = Buffer.from(s.leadSecret)
+  const got = Buffer.from(given)
+  return got.length === want.length && timingSafeEqual(got, want)
+}
 const ACTS = new Set(['input', 'choose', 'stop', 'signal'])
 // The app's own page runs only its own scripts: markdown and agent output stay text even if
 // something got past DOMPurify. Web tiles may show any page.
@@ -908,6 +918,8 @@ const server = http.createServer(async (req, res) => {
     }
     // A lead's team tools (MCP over plain JSON replies: no event stream, so GET is refused).
     if (parts[0] === 'mcp' && parts[1]) {
+      // Only a live lead presenting its own secret gets past this, whatever the method.
+      if (parts.length !== 3 || !holdsLeadSecret(sessions.get(parts[1]), parts[2])) return json(res, 403, { error: 'forbidden' })
       if (req.method !== 'POST') return json(res, 405, { error: 'POST only' })
       const msg = JSON.parse(await readBody(req, 1024 * 1024))
       const out = Array.isArray(msg) ? (await Promise.all(msg.map((m) => helpers.handle(parts[1], m)))).filter(Boolean) : await helpers.handle(parts[1], msg)

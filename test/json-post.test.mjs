@@ -146,9 +146,8 @@ test('supported originless JSON calls and other methods retain behavior', async 
   assert.deepEqual(saved, state)
   assert.deepEqual(await request('DELETE', '/api/pty/nonexistent').then(r => [r.status, r.body]), [404, { error: 'no such console' }])
   const mcp = await request('POST', '/mcp/nonexistent', '{"jsonrpc":"2.0","id":1,"method":"synthetic-missing-method"}', 'application/json')
-  assert.equal(mcp.status, 200)
-  assert.deepEqual(mcp.body, { jsonrpc: '2.0', id: 1, error: { code: -32601, message: 'unknown method synthetic-missing-method' } })
-  assert.equal((await request('GET', '/mcp/nonexistent')).status, 405)
+  assert.deepEqual([mcp.status, mcp.body], [403, { error: 'forbidden' }])
+  assert.equal((await request('GET', '/mcp/nonexistent')).status, 403)
 })
 
 test('Host and Origin checks still precede JSON dispatch', async () => {

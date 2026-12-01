@@ -11,10 +11,19 @@ import { waitForShell } from './helpers/server-readiness.mjs'
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const askId = parseAsk(MENU).id
 
-let board
+let board, rec
+
+// A lead must be a Claude console: this stand-in records its argv, then stays open like the CLI.
+const CLAUDE = `#!/bin/sh
+printf '%s\\0' "$@" > "<rec>/$WHEELHOUSE_ID"
+exec cat > /dev/null
+`
 
 before(async () => {
   board = await startBoard()
+  rec = path.join(board.home, 'argv')
+  fs.mkdirSync(rec)
+  fs.writeFileSync(path.join(board.home, 'stand-in', 'bin', 'claude'), CLAUDE.replace('<rec>', rec), { mode: 0o755 })
 })
 
 after(async () => {
@@ -37,15 +46,28 @@ async function openShell(id, cwd) {
   return ws
 }
 
-// A shell lead in a folder whose helpers start on a question, with the board's window open.
+// The team-tools path a lead was started with, from the --mcp-config its stand-in recorded.
+async function teamPath(id) {
+  const file = path.join(rec, id)
+  assert.ok(await board.until(() => fs.existsSync(file) && fs.readFileSync(file, 'utf8').endsWith('\0'), 15000), `${id} never recorded its arguments`)
+  const args = fs.readFileSync(file, 'utf8').slice(0, -1).split('\0')
+  return new URL(JSON.parse(args[args.indexOf('--mcp-config') + 1]).mcpServers.wheelhouse.url).pathname
+}
+
+// A Claude lead in a folder whose helpers start on a question, with the board's window open.
 async function leadInAskingFolder(id) {
   const cwd = path.join(board.home, 'asker')
   fs.mkdirSync(cwd, { recursive: true })
   fs.writeFileSync(path.join(cwd, 'ask-at-start'), '')
-  const lead = await openShell(id, cwd)
+  const lead = new WebSocket(`ws://127.0.0.1:${board.fixture.port}/ws/pty?id=${id}&agent=claude&lead=1&cwd=${encodeURIComponent(cwd)}&cols=80&rows=24`, { origin: 'http://localhost:5173' })
+  await new Promise((resolve, reject) => {
+    lead.on('open', resolve)
+    lead.on('error', reject)
+  })
+  const team = await teamPath(id)
   const rpc = (body) => {
     const waiting = body.method === 'tools/call' && body.params?.name === 'create_helper'
-    return board.fixture.request('POST', `/mcp/${id}`, { jsonrpc: '2.0', ...body }, {}, waiting ? 20000 : undefined)
+    return board.fixture.request('POST', team, { jsonrpc: '2.0', ...body }, {}, waiting ? 20000 : undefined)
   }
   const mcp = async (method, params) => (await (await rpc({ id: 1, method, params })).json()).result
   assert.equal((await mcp('initialize', { protocolVersion: '2025-06-18' })).serverInfo.name, 'wheelhouse')

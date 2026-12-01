@@ -212,7 +212,7 @@ test('a lead creates a helper that runs an agent CLI, gives it work and gets its
   const helper = feed.seen.find((e) => e.type === 'helper')
   assert.deepEqual([helper?.parent, helper?.name, helper?.agent, helper?.yolo], ['l-y', 'Echo', 'codex', false], 'the board is told where to draw it')
   assert.ok(!(await argv(helper.id)).includes('--dangerously-bypass-approvals-and-sandbox'), 'a YOLO lead alone does not make its helpers YOLO')
-  assert.match((await call(P, 'wait_for_helpers', { timeout_seconds: 15 })).content[0].text, /^Echo: idle[\s\S]*PONG_42/)
+  assert.match((await call(P, 'wait_for_helpers', { timeout_seconds: 15 })).content[0].text, /^Echo: finished[\s\S]*PONG_42/)
   assert.ok((await call(P, 'message_helper', { name: 'Nobody', text: 'hi' })).isError)
   assert.equal((await rpc(`/mcp/${helper.id}`, INITIALIZE)).status, 403)
 

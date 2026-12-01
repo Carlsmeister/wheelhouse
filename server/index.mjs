@@ -321,7 +321,7 @@ function spawnSession({ id, agentId, cwd, cols, rows, sessionId, resume, yolo, l
   })
   const screen = new headless.Terminal({ cols: cols || 100, rows: rows || 30, scrollback: 0, allowProposedApi: true })
   // A lead's helpers skip permissions only when the lead does and the board asked for it too.
-  const s = { id, agent, cwd: dir, yolo: !!yolo, lead: !!leadSecret, leadSecret, helpersYolo: !!(leadSecret && yolo && helpersYolo), profile, pty: p, screen, ask: null, activity: null, outbox: '', flushTimer: null, unacked: new Map(), paused_output: false, stallTimer: null, buf: '', status: 'idle', statusAt: Date.now(), clients: new Set(), paused: false, idleTimer: null, quietUntil: 0, lastInputAt: 0, lastOutputAt: 0, subagents: new Map() }
+  const s = { id, agent, cwd: dir, yolo: !!yolo, lead: !!leadSecret, leadSecret, helpersYolo: !!(leadSecret && yolo && helpersYolo), profile, pty: p, screen, ask: null, activity: null, outbox: '', flushTimer: null, unacked: new Map(), paused_output: false, stallTimer: null, buf: '', status: 'idle', statusAt: Date.now(), clients: new Set(), paused: false, idleTimer: null, quietUntil: 0, lastInputAt: 0, lastOutputAt: 0, subagents: new Map(), turn: false }
   p.onData((d) => {
     s.buf = s.buf.length + d.length > MAX_BUF ? (s.buf + d).slice(-MAX_BUF) : s.buf + d
     s.lastOutputAt = Date.now()
@@ -344,11 +344,16 @@ function spawnSession({ id, agentId, cwd, cols, rows, sessionId, resume, yolo, l
     if (Date.now() < s.quietUntil) return
     loops.onOutput(s, d)
     // Agents without hooks: status from output activity. A question on screen stays `needs` while it
-    // is redrawn, and until it is answered.
+    // is redrawn, and until it is answered. The first quiet after a turn started is an estimated Done,
+    // which later output takes back to Working.
     if (!agent.hooks) {
       if (!s.ask) setStatus(s, 'working')
       clearTimeout(s.idleTimer)
-      const settle = () => (s.ask ? (s.idleTimer = setTimeout(settle, 2500)) : setStatus(s, 'idle'))
+      const settle = () => {
+        if (s.ask) return (s.idleTimer = setTimeout(settle, 2500))
+        setStatus(s, s.turn ? 'done' : 'idle')
+        s.turn = false
+      }
       s.idleTimer = setTimeout(settle, 2500)
     }
   })
@@ -478,6 +483,7 @@ function sendPrompt(s, raw, wanted = () => true) {
     await sleep(120)
     if (sessions.get(s.id) !== s || asking(s) || (await questionOnScreen(s))) return false
     writeTo(s, '\r')
+    if (!s.agent.hooks) s.turn = true
     await sleep(150)
     if (!s.agent.hooks || busy || text.includes('\n')) return true // a pasted block shows as "[Pasted text]", not as itself
     await sleep(SUBMIT_WAIT_MS)
@@ -1357,6 +1363,9 @@ function attachPty(ws, q) {
     } else if (m.t === 'i' && typeof m.d === 'string') {
       s.pty.write(m.d)
       s.lastInputAt = Date.now()
+      // A Return that answers a question continues the turn it belongs to, not a new one; Esc interrupts it.
+      if (m.d === '\r' && !s.ask && s.agent.cmd && !s.agent.hooks) s.turn = true
+      if (m.d === '\x1b') s.turn = false
       if (s.status === 'done') setStatus(s, 'idle')
       // Claude fires no hook when its question is answered or escaped in the terminal; its hooks set the next status.
       // Only a lone Return or Esc counts: a paste that carries Return answers nothing.

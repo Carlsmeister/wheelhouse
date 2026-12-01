@@ -1319,6 +1319,9 @@ function connectedFolders(raw) {
   }
 }
 
+// Up or Down in normal and application cursor mode: recalling an earlier prompt into the input.
+const RECALL = new Set(['\x1b[A', '\x1b[B', '\x1bOA', '\x1bOB'])
+
 function attachPty(ws, q) {
   const id = q.get('id')
   if (!id || !/^[\w-]{1,64}$/.test(id)) return ws.close()
@@ -1368,13 +1371,18 @@ function attachPty(ws, q) {
     } else if (m.t === 'i' && typeof m.d === 'string') {
       s.pty.write(m.d)
       s.lastInputAt = Date.now()
-      // A Return starts a turn only when it sends text typed since the last Return, and not as an answer to a
-      // question, which continues the turn it belongs to. Esc or Ctrl+C interrupts a turn and clears the typed text.
+      // Typed counts only text with a printable character, a paste, or Up or Down recalling a prompt; the
+      // terminal's own replies (focus, mouse, cursor reports) and keys like Backspace or Left leave it as it is.
+      // A lone Return with something typed since the last Return, Esc or Ctrl+C starts a turn, unless it answers
+      // a question: that continues the turn it belongs to. Every Return forgets what was typed; a Return inside
+      // an unbracketed paste starts no turn. Esc or Ctrl+C interrupts a turn.
       if (m.d === '\r') {
         if (s.typed && !s.ask && s.agent.cmd && !s.agent.hooks) s.turn = true
         s.typed = false
       } else if (m.d === '\x1b' || m.d === '\x03') s.turn = s.typed = false
-      else s.typed = !m.d.includes('\r') // a paste carrying Return sends what it typed, and starts no turn
+      else if (m.d.startsWith('\x1b[200~')) s.typed = true // a bracketed paste: its newlines send nothing
+      else if (m.d.includes('\r')) s.typed = false
+      else if (RECALL.has(m.d) || (!m.d.startsWith('\x1b') && /[^\x00-\x1f\x7f]/.test(m.d))) s.typed = true
       if (s.status === 'done') setStatus(s, 'idle')
       // Claude fires no hook when its question is answered or escaped in the terminal; its hooks set the next status.
       // Only a lone Return or Esc counts: a paste that carries Return answers nothing.

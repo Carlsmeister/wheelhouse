@@ -232,6 +232,33 @@ test('a lone Return after a paste that ends in Return ends idle, not done', asyn
   await close(id, ws)
 })
 
+// The terminal's own replies (here a focus report) are not typing.
+test('a lone Return after a focus report at a hook-less done ends idle, not done again', async () => {
+  const id = 'hd-focus-return'
+  const ws = await board.open(id)
+  await prompt(id, 'Say hi.')
+  assert.ok(await board.until(async () => (await statusOf(id)) === 'done', 8000), `never done: ${statuses(id)}`)
+  const doneAt = statuses(id).length
+  key(ws, '\x1b[I')
+  key(ws, '\r')
+  assert.ok(
+    await board.until(async () => statuses(id).slice(doneAt).includes('working') && (await statusOf(id)) === 'idle', 8000),
+    `the Return's output never settled to idle: ${statuses(id)}`,
+  )
+  assert.ok(!statuses(id).slice(doneAt).includes('done'), `a Return after a focus report reached done: ${statuses(id)}`)
+  await close(id, ws)
+})
+
+// Its newlines arrive as Returns inside the brackets, which send nothing.
+test('a lone Return after a bracketed paste of two lines starts a turn that ends done', async () => {
+  const id = 'hd-bracketed'
+  const ws = await board.open(id)
+  key(ws, '\x1b[200~line one\rline two\x1b[201~')
+  key(ws, '\r')
+  assert.ok(await board.until(async () => (await statusOf(id)) === 'done', 8000), `never done: ${statuses(id)}`)
+  await close(id, ws)
+})
+
 test('a Return that answers a question shown at start ends idle, not done', async () => {
   const id = 'hd-start-ask'
   const cwd = path.join(board.home, 'asks-at-start')

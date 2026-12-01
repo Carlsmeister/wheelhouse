@@ -7,7 +7,7 @@ const now = 1_800_000_000_000
 const data = (over = {}) => ({ at: now - 120_000, plan: null, limits: [{ title: 'Current session', pct: 37, resets: '1:49am' }], insights: [], unavailable: null, ...over })
 const none = (unavailable) => data({ limits: [], unavailable })
 
-test('limitsStatus', () => {
+test('limitsStatus: refreshing first, then the failure with its reason and the age of kept figures, then the update time', () => {
   assert.equal(limitsStatus(undefined, now), 'not read yet')
   assert.equal(limitsStatus({ data: null, error: null, busy: true }, now), 'refreshing…')
   assert.equal(limitsStatus({ data: data(), error: 'claude did not start', busy: true }, now), 'refreshing…')

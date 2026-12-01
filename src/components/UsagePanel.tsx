@@ -128,10 +128,11 @@ function openUsageConsole() {
 }
 
 // A Claude console in the limits probe's folder, on the account the limits were read from, where the user
-// answers Claude's own trust and sign-in questions. It sends nothing.
+// answers Claude's own trust and sign-in questions. It sends nothing. profile '' is your sign-in, passed as is
+// so it overrides addConsole's fallback to the account active now, which may differ from the one read.
 function openSetupConsole(folder: string, profile: string) {
   const s = useStore.getState()
-  s.addConsole('claude', s.viewCenter(), { cwd: folder, yolo: false, ...(profile ? { profile } : {}) })
+  s.addConsole('claude', s.viewCenter(), { cwd: folder, yolo: false, profile })
   s.set({ modal: null, usageView: 'usage' })
   s.notify("Answer Claude's own questions in the new console, then refresh the usage panel.")
 }

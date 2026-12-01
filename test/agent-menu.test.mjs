@@ -95,6 +95,8 @@ test('a pointer-down on the board or on another card closes the Switch agent men
   await pointerDown(...await centre('[data-id="p"] iframe'))
   await openMenu()
   await pointerDown(...await centre('[data-id="b"] .agent-switch'))
+  await openMenu()
+  await pointerDown(...await centre('[data-id="b"] .size-chip'))
   assert.deepEqual(errors, [])
 })
 

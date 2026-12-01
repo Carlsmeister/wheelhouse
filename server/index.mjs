@@ -470,7 +470,7 @@ const HOLD_POLL_MS = 250
 const asking = (s) => !!s.ask || s.status === 'needs'
 // Needs you stands while its question is unanswered: output, the idle timer, a sub-agent's hook and
 // the idle notice never clear it.
-const answers = (s, d) => /^[\r\x1b0-9]$/.test(d) || (!s.agent.hooks && /^[a-z]$/i.test(d))
+const answers = (s, d) => /^[\r\x03\x1b0-9]$/.test(d) || (!s.agent.hooks && /^[a-z]$/i.test(d))
 const questionWaits = (s) => s.status === 'needs' && !!s.unanswered
 const typing = (s) => Date.now() - s.lastInputAt < TYPING_MS
 // What the screen shows right now, before the 150 ms ask timer publishes it. A menu answered on the

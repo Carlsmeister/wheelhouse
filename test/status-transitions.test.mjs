@@ -150,6 +150,17 @@ test('Needs you on a hook-less agent survives repaints that hide its menu and th
   await close('g-repaint', ws)
 })
 
+test('Ctrl-C that drops a hook-less console\'s menu answers it, and the next output is not held at Needs you', { timeout: 30000 }, async () => {
+  const ws = await board.open('g-ctrlc')
+  await data('g-ctrlc', 'SHOW_MENU')
+  assert.ok(await board.until(async () => (await statusOf('g-ctrlc')) === 'needs', 3000), 'the question never showed')
+  await key('g-ctrlc', ws, '\x03')
+  await sleep(300)
+  await data('g-ctrlc', 'AFTER')
+  assert.ok(await board.until(async () => (await statusOf('g-ctrlc')) !== 'needs', 3000), 'Ctrl-C left the card at Needs you')
+  await close('g-ctrlc', ws)
+})
+
 test('a plain shell never reaches Needs you', { timeout: 30000 }, async () => {
   const ws = await board.open('s-menu', { agent: 'shell' })
   await data('s-menu', "printf 'Do you want to proceed?\\n❯ 1. Yes\\n  2. No\\n'\r")

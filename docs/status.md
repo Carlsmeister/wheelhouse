@@ -41,7 +41,7 @@ How each one looks, Needs you's ring, head and dot included: [DESIGN.md](../DESI
 ## The hold
 
 Needs you stands while its question is unanswered: output, quiet, a tool hook (a sub-agent's
-included) and the idle notice never clear it. A key that answers (Return, Esc, a digit, or a
+included) and the idle notice never clear it. A key that answers (Return, Esc, Ctrl-C, a digit, or a
 single letter on an agent without hooks), a button on the board, the Stop button or the end of the
 turn releases it, while a prompt sent meanwhile waits behind the question; after release the board
 or the agent's next signal sets the status.

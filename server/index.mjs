@@ -1074,6 +1074,7 @@ const server = http.createServer(async (req, res) => {
       // or the console would keep saying "Running" until the 60s idle notice.
       if (action === 'stop') {
         writeTo(s, '\x1b')
+        s.turn = false // an interrupt ends a hook-less turn with no Done, as a typed Esc does
         if (s.agent.hooks) {
           for (const ms of [1200, 3500]) {
             setTimeout(() => {

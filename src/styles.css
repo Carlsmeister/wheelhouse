@@ -6948,13 +6948,19 @@ body.desktop::before {
     display: none;
   }
 }
-/* Status outranks the memory gauge, and the head tightens until the pill, the view switch and every button fit at 380 px. */
+/* Status outranks the memory gauge, and the head tightens until the pill, the view switch and every button fit at 380 px.
+   Auto-approve is a safety signal: it shortens to "Auto" and the name gives way to it, down to nothing at 380 px. */
 @container (max-width: 470px) {
   .console-head .size-chip,
   .console-head .ctx-chip,
   .console-head .agent-switch .lucide-chevron-down,
+  .console-head .badge.lead,
+  .console-head .badge .more,
   .status-pill .held {
     display: none;
+  }
+  .console-head:has(.badge.yolo) .name {
+    min-width: 0;
   }
   .console-head {
     gap: 3px;
@@ -6964,7 +6970,8 @@ body.desktop::before {
     min-width: 3em;
   }
   .console-head .status-pill,
-  .console-head .icon-btn {
+  .console-head .icon-btn,
+  .console-head .badge {
     flex: none;
   }
   .console-head .status-pill {

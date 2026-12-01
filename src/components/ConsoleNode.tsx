@@ -69,15 +69,18 @@ export type ConsoleStatus = 'idle' | 'working' | 'needs' | 'done' | 'paused' | '
 
 export function StatusPill({ status, held, estimated }: { status: ConsoleStatus; held?: boolean; estimated?: boolean }) {
   const label = { idle: 'Ready', working: 'Working', needs: 'Needs you', done: 'Done', paused: 'Paused', stopped: 'Stopped' }[status]
-  const title = [
+  const note = [
     held && 'An automatic prompt waits here until you answer the question.',
     estimated && 'Estimated from its output: this agent gives no signal for this state.',
-  ].filter(Boolean)
+  ]
+    .filter(Boolean)
+    .join(' ')
   return (
-    <span className={`status-pill ${status}`} title={title.join(' ') || undefined}>
+    <span className={`status-pill ${status}`} title={note || undefined}>
       <span className="dot" />
       {label}
       {held && <span className="held"> · prompt held</span>}
+      {note && <span className="sr-only"> {note}</span>}
     </span>
   )
 }
@@ -470,7 +473,7 @@ function ConsoleNodeImpl({ id, data, selected, width, height }: NodeProps<Node<C
       <div className={`console ${status}`} style={{ ['--c' as string]: `color-mix(in srgb, ${color} 48%, var(--panel-3))` }}>
         <WirePick id={id} />
         <div className="console-head">
-          <button ref={agentToggle} className="agent-switch nodrag" onClick={() => setAgentMenu((v) => !v)} title={agentById(data.agent)?.name}>
+          <button ref={agentToggle} className="agent-switch nodrag" onClick={() => setAgentMenu((v) => !v)} title={`Switch agent (${agentById(data.agent)?.name ?? data.agent})`}>
             <AgentGlyph id={data.agent} size={19} />
             <ChevronDown size={12} />
           </button>
@@ -498,7 +501,7 @@ function ConsoleNodeImpl({ id, data, selected, width, height }: NodeProps<Node<C
             </span>
           )}
           {data.lead && (
-            <span className="badge" style={{ color: 'var(--lead)' }} title="Brings in helpers on the board when a job splits into parts">
+            <span className="badge lead" style={{ color: 'var(--lead)' }} title="Brings in helpers on the board when a job splits into parts">
               lead
             </span>
           )}
@@ -509,8 +512,8 @@ function ConsoleNodeImpl({ id, data, selected, width, height }: NodeProps<Node<C
           )}
           {data.role && <span className="role">{data.role}</span>}
           {data.yolo && (
-            <span className="badge" style={{ color: 'var(--accent)' }} title="This agent acts without asking first. Use it only on projects you trust.">
-              Auto-approve
+            <span className="badge yolo" style={{ color: 'var(--accent)' }} title="This agent acts without asking first. Use it only on projects you trust.">
+              Auto<span className="more">-approve</span>
             </span>
           )}
           <span className="spacer" />

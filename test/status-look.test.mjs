@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { cascade, read, rules } from './css.mjs'
 
 const all = [...rules(read('src/styles.css')), ...rules(read('src/marin.css'))]
-const dots = ['.status-pill.working .dot', '.subagent .sa-dot', '.simple-status.working .dot', '.simple-steps li .dot']
+const dots = ['.status-pill.working .dot', '.subagent .sa-dot', '.handoff-pill .sa-dot', '.simple-status.working .dot', '.simple-steps li .dot']
 
 test('Needs you takes a solid amber ring and an amber head', () => {
   assert.match(cascade(all, 'box-shadow').get('.console.needs'), /^0 0 0 2px var\(--needs\)/)
@@ -26,8 +26,13 @@ test('no card width hides the status pill', () => {
   const hiding = all
     .filter((r) => r.decls.get('display') === 'none')
     .flatMap((r) => r.selectors)
-    .filter((s) => s.includes('status-pill') && !s.endsWith('.held'))
+    .filter((s) => s.includes('status-pill') && !s.endsWith(' .held'))
   assert.deepEqual(hiding, [])
+})
+test('a narrow card shortens the Auto-approve badge but never hides it', () => {
+  const hidden = all.filter((r) => r.decls.get('display') === 'none').flatMap((r) => r.selectors)
+  assert.ok(hidden.includes('.console-head .badge .more'))
+  assert.deepEqual(hidden.filter((s) => /\.badge(\.yolo)?$/.test(s)), [])
 })
 test('Needs you never moves and keeps its ring under reduced motion', () => {
   const needs = ['.console.needs', '.status-pill.needs .dot', '.simple-status.needs .dot']

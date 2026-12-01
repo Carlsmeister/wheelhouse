@@ -108,7 +108,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .console.working, .commandbar .orb::before, .orch .orb::before, .status-pill.working .dot,
-  .subagent .sa-dot, .simple-status.working .dot, .simple-steps li .dot { animation: none; }
+  .subagent .sa-dot, .handoff-pill .sa-dot, .simple-status.working .dot, .simple-steps li .dot { animation: none; }
 }
 
 /* On a primary button an agent mark (an <img>) takes its one-colour form in the button's --on-accent: near-black dark, white light.

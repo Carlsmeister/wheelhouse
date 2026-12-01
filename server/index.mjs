@@ -164,7 +164,9 @@ function publishAsk(s, ask) {
   const fresh = ask && ask.id !== s.ask?.id
   s.ask = ask
   broadcast({ type: 'ask', id: s.id, ask })
-  if (fresh) setStatus(s, 'needs')
+  if (!fresh) return
+  s.unanswered = true
+  setStatus(s, 'needs')
 }
 
 // Whether an automatic prompt waits behind a question in this console.
@@ -343,12 +345,12 @@ function spawnSession({ id, agentId, cwd, cols, rows, sessionId, resume, yolo, l
     // A repaint after a resize is not activity: it would flip status and re-match output triggers.
     if (Date.now() < s.quietUntil) return
     loops.onOutput(s, d)
-    // Agents without hooks: status from output activity. A question on screen stays `needs` while it
-    // is redrawn, and until it is answered.
+    // Agents without hooks: status from output activity. A question stays `needs` while it is redrawn,
+    // and until it is answered, even once a repaint hides its menu.
     if (!agent.hooks) {
-      if (!s.ask) setStatus(s, 'working')
+      if (!s.ask && !questionWaits(s)) setStatus(s, 'working')
       clearTimeout(s.idleTimer)
-      const settle = () => (s.ask ? (s.idleTimer = setTimeout(settle, 2500)) : setStatus(s, 'idle'))
+      const settle = () => (s.ask || questionWaits(s) ? (s.idleTimer = setTimeout(settle, 2500)) : setStatus(s, 'idle'))
       s.idleTimer = setTimeout(settle, 2500)
     }
   })
@@ -442,6 +444,9 @@ const CONTROLS = /[\x00-\x08\x0b-\x1f\x7f-\x9f]/g
 // and until the user has stopped typing in the console.
 const HOLD_POLL_MS = 250
 const asking = (s) => !!s.ask || s.status === 'needs'
+// Needs you stands while its question is unanswered: output, the idle timer, a sub-agent's hook and the idle notice never clear it.
+const answers = (s, d) => /^[\r\x1b0-9]$/.test(d) || (!s.agent.hooks && /^[a-z]$/i.test(d))
+const questionWaits = (s) => s.status === 'needs' && !!s.unanswered
 const typing = (s) => Date.now() - s.lastInputAt < TYPING_MS
 // What the screen shows right now, before the 150 ms ask timer publishes it. A menu answered on the
 // board but left on screen does not count. A console that exits mid-read counts as asking, so no
@@ -951,6 +956,7 @@ const server = http.createServer(async (req, res) => {
       const s = sessions.get(id) // after the body: the console may have exited meanwhile
       if (s) {
         const idlePrompt = payload.notification_type === 'idle_prompt' || /waiting for your input/i.test(payload.message || '')
+        const question = !idlePrompt && [undefined, 'permission_prompt', 'elicitation_dialog'].includes(payload.notification_type)
         if (payload.transcript_path) s.transcript = String(payload.transcript_path)
         if (action === 'SessionStart') s.started = true // its TUI takes input now (helpers wait for this)
         if (action === 'UserPromptSubmit') s.submits = (s.submits || 0) + 1
@@ -959,16 +965,20 @@ const server = http.createServer(async (req, res) => {
         else if (action !== 'PostToolUse') setActivity(s, null)
         touchConversation(s, action === 'SessionStart')
         if (action === 'Stop') setTimeout(() => sessions.get(s.id) === s && touchConversation(s), 1200)
-        if (action === 'UserPromptSubmit' || action === 'PreToolUse' || action === 'PostToolUse') setStatus(s, 'working')
+        if (action === 'UserPromptSubmit') setStatus(s, 'working')
+        else if ((action === 'PreToolUse' || action === 'PostToolUse') && !questionWaits(s)) setStatus(s, 'working')
         else if (action === 'Stop') {
           setStatus(s, 'done')
           settleSubagents(s)
         }
         // Auto-compact restarts the session mid-turn: the agent is still working.
         else if (action === 'SessionStart' && payload.source !== 'compact') setStatus(s, 'idle')
-        else if (action === 'Notification' && !idlePrompt) setStatus(s, 'needs')
+        else if (action === 'Notification' && question) {
+          s.unanswered = true
+          setStatus(s, 'needs')
+        }
         // Esc interrupts fire no Stop; the 60s idle notice is what unsticks "working".
-        else if (action === 'Notification' && s.status === 'working') {
+        else if (action === 'Notification' && idlePrompt && s.status === 'working') {
           setStatus(s, 'idle')
           settleSubagents(s)
         }
@@ -1033,7 +1043,9 @@ const server = http.createServer(async (req, res) => {
           }
           if (!asking(s)) setStatus(s, 'working') // not idle: that would let an idle loop type over this prompt
         } else {
-          writeTo(s, String(body.data ?? ''))
+          const data = String(body.data ?? '')
+          writeTo(s, data)
+          if (answers(s, data)) s.unanswered = false
           if (s.status === 'done') setStatus(s, 'idle')
         }
         return json(res, 200, { ok: true })
@@ -1057,6 +1069,7 @@ const server = http.createServer(async (req, res) => {
         }
         if (!now || now.id !== body.askId || now.selected !== index) return json(res, 409, { error: 'the question has changed' })
         writeTo(s, '\r')
+        s.unanswered = false
         s.answered = body.askId
         publishAsk(s, null)
         setStatus(s, isRefusal(before.options[index].label) ? 'idle' : 'working')
@@ -1065,8 +1078,11 @@ const server = http.createServer(async (req, res) => {
       // Esc interrupts an agent, but Claude fires no hook for it: look for its note in the transcript,
       // or the console would keep saying "Running" until the 60s idle notice.
       if (action === 'stop') {
+        s.unanswered = false
         writeTo(s, '\x1b')
         if (s.agent.hooks) {
+          // Esc answers Claude's question, as it does typed in the terminal; its hooks set the next status.
+          if (s.status === 'needs') setStatus(s, 'idle')
           for (const ms of [1200, 3500]) {
             setTimeout(() => {
               if (sessions.get(s.id) !== s || s.status !== 'working' || conversationOf(s).at(-1)?.kind !== 'note') return
@@ -1352,6 +1368,7 @@ function attachPty(ws, q) {
     } else if (m.t === 'i' && typeof m.d === 'string') {
       s.pty.write(m.d)
       s.lastInputAt = Date.now()
+      if (answers(s, m.d)) s.unanswered = false
       if (s.status === 'done') setStatus(s, 'idle')
       // Claude fires no hook when its question is answered or escaped in the terminal; its hooks set the next status.
       // Only a lone Return or Esc counts: a paste that carries Return answers nothing.

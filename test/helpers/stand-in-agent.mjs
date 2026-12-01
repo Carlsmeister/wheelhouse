@@ -1,5 +1,6 @@
-// A test-owned stand-in for the hook-less `gemini` agent: a console the server treats as an agent,
-// which records every byte it receives, shows a question on request, and prints a failure line on request.
+// A test-owned stand-in for an agent CLI (the hook-less `gemini` by default): a console the server treats
+// as an agent, which records its argv and every byte it receives, shows a question on request, and prints
+// a failure line on request.
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -18,10 +19,13 @@ const fs = require('fs')
 const path = require('path')
 const MENU = ${JSON.stringify(MENU)}
 const log = path.join(process.env.HOME, 'received-' + process.env.WHEELHOUSE_ID + '.log')
+fs.writeFileSync(path.join(process.env.HOME, 'argv-' + process.env.WHEELHOUSE_ID + '.json'), JSON.stringify(process.argv.slice(2)))
 const out = (text) => process.stdout.write(text)
 let showing = false
 let sticky = false
 const menu = () => { out('\\x1b[2J\\x1b[H' + MENU.replace(/\\n/g, '\\r\\n')); showing = true }
+// The menu with four more lines under it, which no longer reads as a question.
+const busyMenu = () => out('\\x1b[2J\\x1b[H' + MENU.replace(/\\n/g, '\\r\\n') + 'step 1\\r\\nstep 2\\r\\nstep 3\\r\\nstep 4\\r\\n')
 process.stdin.setRawMode(true)
 out('STAND_IN_READY\\r\\n')
 if (fs.existsSync('ask-at-start')) menu()
@@ -33,15 +37,19 @@ process.stdin.on('data', (chunk) => {
   if (showing && text.includes('\\r')) {
     if (!sticky) { out('\\x1b[2J\\x1b[HANSWERED\\r\\n'); showing = false }
   } else if (text.includes('SHOW_STICKY_MENU')) { menu(); sticky = true }
+  else if (text.includes('SHOW_MENU_THEN_REPAINT')) {
+    menu()
+    for (let ms = 500; ms <= 2000; ms += 300) setTimeout(busyMenu, ms)
+  }
   else if (text.includes('SHOW_MENU')) menu()
   else out(text.replace(/\\r|\\n/g, '\\r\\n'))
 })
 `
 
-export function installStandIn(home) {
+export function installStandIn(home, names = ['gemini']) {
   const bin = path.join(home, 'stand-in', 'bin')
   fs.mkdirSync(bin, { recursive: true })
-  fs.writeFileSync(path.join(bin, 'gemini'), STAND_IN, { mode: 0o755 })
+  for (const name of names) fs.writeFileSync(path.join(bin, name), STAND_IN, { mode: 0o755 })
   // Consoles run `zsh -lic` with ZDOTDIR=home: this puts the stand-in first on their PATH.
   fs.appendFileSync(path.join(home, '.zshrc'), '\nexport PATH="$HOME/stand-in/bin:$PATH"\n')
 }
@@ -57,14 +65,14 @@ export function received(home, id) {
 
 // Resolves once a test's first output counts: the stand-in is up, the attach's resize quiet second
 // (and its repaint) is over, and no startup output is still holding the console at `working`.
-export async function openConsole(fixture, id, { agent = 'gemini', cwd, rows = 24 } = {}) {
+export async function openConsole(fixture, id, { agent = 'gemini', cwd, rows = 24, standIns = ['gemini'] } = {}) {
   const where = cwd ? `&cwd=${encodeURIComponent(cwd)}` : ''
   const ws = new WebSocket(`ws://127.0.0.1:${fixture.port}/ws/pty?id=${id}&agent=${agent}${where}&cols=80&rows=${rows}`, { origin: 'http://localhost:5173' })
   await new Promise((resolve, reject) => {
     ws.on('open', resolve)
     ws.on('error', reject)
   })
-  if (agent !== 'gemini') return ws
+  if (!standIns.includes(agent)) return ws
   const opened = Date.now()
   let last = { text: '', status: 'none' }
   while (Date.now() - opened < 15000) {
@@ -78,9 +86,9 @@ export async function openConsole(fixture, id, { agent = 'gemini', cwd, rows = 2
   throw new Error(`stand-in ${id} never became ready; status ${last.status}, tail ${JSON.stringify(last.text.slice(-500))}\n${fixture.diagnostics()}`)
 }
 
-export async function startBoard() {
+export async function startBoard({ standIns = ['gemini'] } = {}) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'vibeboard-test-'))
-  installStandIn(home)
+  installStandIn(home, standIns)
   const shell = fs.existsSync('/bin/zsh') ? '/bin/zsh' : process.env.SHELL
   const fixture = await startServerFixture({ root: ROOT, home, shell })
   const api = (method, url, body, headers = {}) => fixture.request(method, url, body, headers)
@@ -98,7 +106,7 @@ export async function startBoard() {
       return false
     },
     received: (id) => received(home, id),
-    open: (id, opts = {}) => openConsole(fixture, id, { cwd: home, ...opts }),
+    open: (id, opts = {}) => openConsole(fixture, id, { cwd: home, standIns, ...opts }),
     sessions: async () => (await api('GET', '/api/sessions')).json(),
     // The server and its consoles write to HOME until they are gone: removing it earlier races them.
     stop: async () => {

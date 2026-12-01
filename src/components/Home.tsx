@@ -109,7 +109,8 @@ export function FolderBrowser({ onPick, action }: { onPick: (path: string) => vo
     go()
   }, [])
 
-  // Opens the typed path as Enter sends it. onPick runs after go's catch, so its own errors are not "Not a folder".
+  // Opens the typed path the way Enter lists it, but a blank field says "Not a folder" (Enter lists home).
+  // onPick runs after go's catch, so its own errors are not "Not a folder".
   const open = () => {
     if (dir && typed === dir.path) onPick(dir.path)
     else if (!typed.trim()) useStore.getState().notify('Not a folder')

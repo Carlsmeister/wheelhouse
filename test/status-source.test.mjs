@@ -25,7 +25,7 @@ test('only paused and stopped are exact for an unknown agent', () => {
 })
 
 // Wire firing for agents without hooks is #15's: a Codex Done must not hand work on by itself.
-test("a Claude console's Done fires its wires, a Codex console's does not", () => {
+test('the catalogue lets only hooked agents fire wires: Claude yes, Codex and an unknown agent no', () => {
   assert.equal(firesWires(agentById('claude')), true)
   assert.equal(firesWires(agentById('codex')), false)
   assert.equal(firesWires(undefined), false)

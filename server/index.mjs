@@ -444,7 +444,8 @@ const CONTROLS = /[\x00-\x08\x0b-\x1f\x7f-\x9f]/g
 // and until the user has stopped typing in the console.
 const HOLD_POLL_MS = 250
 const asking = (s) => !!s.ask || s.status === 'needs'
-// Needs you stands while its question is unanswered: output, the idle timer, a sub-agent's hook and the idle notice never clear it.
+// Needs you stands while its question is unanswered: output, the idle timer, a sub-agent's hook and
+// the idle notice never clear it.
 const answers = (s, d) => /^[\r\x1b0-9]$/.test(d) || (!s.agent.hooks && /^[a-z]$/i.test(d))
 const questionWaits = (s) => s.status === 'needs' && !!s.unanswered
 const typing = (s) => Date.now() - s.lastInputAt < TYPING_MS

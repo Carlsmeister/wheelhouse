@@ -106,6 +106,21 @@ test('a prompt submitted while Claude asks sets Working', { timeout: 30000 }, as
   await close('c-submit', ws)
 })
 
+// An MCP server's question, and the bare notice older Claude Code versions send without a type.
+for (const [id, name, payload] of [
+  ['c-elicit', 'an elicitation notice', { notification_type: 'elicitation_dialog', message: 'An MCP server needs your input' }],
+  ['c-untyped', 'a notice without a type', { message: 'Claude needs your permission to use Bash' }],
+]) {
+  test(`${name} sets Needs you from Working`, { timeout: 30000 }, async () => {
+    const ws = await board.open(id, { agent: 'claude' })
+    await hook(id, 'UserPromptSubmit')
+    assert.equal(await statusOf(id), 'working')
+    await hook(id, 'Notification', payload)
+    assert.equal(await statusOf(id), 'needs')
+    await close(id, ws)
+  })
+}
+
 test('an auth notice leaves Working alone', { timeout: 30000 }, async () => {
   const ws = await board.open('c-auth', { agent: 'claude' })
   await hook('c-auth', 'UserPromptSubmit')

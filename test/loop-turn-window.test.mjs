@@ -8,7 +8,8 @@ import path from 'node:path'
 
 const flush = () => new Promise((r) => setImmediate(r))
 
-// One output loop on console `c1`; `prompts` holds the resolver of every prompt sent.
+// One output loop on console `c1`; `prompts` holds every prompt sent: its text, its resolver, and the
+// `wanted` the server's sendPrompt checks right before it types the prompt.
 const turnFixture = async (t, { hooks = false, status = 'idle', submits = 0, refuse = false } = {}) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wheelhouse-loop-window-'))
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
@@ -27,12 +28,12 @@ const turnFixture = async (t, { hooks = false, status = 'idle', submits = 0, ref
   const sessions = new Map([['c1', consoleOf()]])
   const prompts = []
   let calls = 0
-  const sendPrompt = () => {
+  const sendPrompt = (_s, text, wanted) => {
     calls++
     if (refuse) throw new Error('refused')
     let resolve
     const sent = new Promise((r) => { resolve = r })
-    prompts.push({ resolve })
+    prompts.push({ text, resolve, wanted })
     return sent
   }
   const manager = createLoops({ sessions, sendPrompt, broadcast: () => {}, run: async () => ({ code: 1, stdout: '' }) })
@@ -40,6 +41,7 @@ const turnFixture = async (t, { hooks = false, status = 'idle', submits = 0, ref
   const s = () => sessions.get('c1')
   return {
     manager,
+    loop,
     prompts,
     sessions,
     consoleOf,
@@ -110,6 +112,7 @@ test('a withdrawn prompt leaves the console listened to', async (t) => {
 
 test('a prompt the console refuses opens no window', async (t) => {
   const f = await turnFixture(t, { refuse: true })
+  t.mock.method(console, 'error', () => {}) // the engine logs each refused fire
   await f.fire()
   await f.tick(3_000)
   await f.output()
@@ -141,4 +144,30 @@ test('a console restarted under the same id is not ignored by the old window', a
   await f.output()
   await f.tick(11_000)
   assert.equal(f.prompts.length, 2)
+})
+
+test("a prompt taken ahead of the loop's own does not end the loop's window", async (t) => {
+  const f = await turnFixture(t, { hooks: true })
+  const b = f.manager.add({ instruction: 'Check the build.', trigger: { type: 'output', pattern: 'BUILD FAILED' }, target: { ids: ['c1'] } })
+  const runsOfB = () => f.prompts.filter((p) => p.text === 'Check the build.').length
+  await f.fire()
+  f.manager.runNow(b.id)
+  await flush()
+  f.prompts[0].wanted() // the first loop's prompt is typed
+  f.s().submits = 1
+  f.setStatus('working') // and taken
+  await f.resolve(0, true)
+  f.prompts[1].wanted() // the second loop's prompt is typed while that turn runs, so Claude queues it
+  await f.resolve(1, true)
+  f.setStatus('done') // the first loop's turn ends
+  f.s().submits = 2
+  f.setStatus('working') // the second loop's own turn starts
+  await f.tick(3_000)
+  await f.output()
+  await f.tick(11_000)
+  assert.equal(runsOfB(), 1)
+  f.setStatus('done')
+  await f.output()
+  await f.tick(11_000)
+  assert.equal(runsOfB(), 2)
 })

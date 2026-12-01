@@ -164,10 +164,16 @@ export function createLoops({ sessions, sendPrompt, broadcast, run }) {
         const key = keyOf(loop, s)
         lastFire.set(key, Date.now())
         tails.delete(key)
-        const sent = sendPrompt(s, loop.instruction, wanted) // added to pending after: a refused prompt throws first
+        const w = { mark: s.submits || 0, sent: false }
+        // Retaken at sendPrompt's last check before it types: a prompt taken ahead of ours then ends an earlier turn.
+        const wantedHere = () => {
+          const ok = wanted()
+          if (ok) w.mark = s.submits || 0
+          return ok
+        }
+        const sent = sendPrompt(s, loop.instruction, wantedHere) // added to pending after: a refused prompt throws first
         pending.add(key)
         sent.finally(() => pending.delete(key))
-        const w = { mark: s.submits || 0, sent: false }
         windows.set(key, w)
         sent.then((ok) => {
           if (windows.get(key) !== w) return

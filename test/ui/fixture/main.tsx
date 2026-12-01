@@ -129,3 +129,11 @@ async function resetResize() {
     return { text: tab.textContent, active: tab.classList.contains('active'), hover: tab.matches(':hover'), tab: rect(tab), x: rect(x), svg: rect(svg), display: getComputedStyle(x).display }
   }) }
 reset()
+// Mount the production loops modal with the given saved loops (none shows the templates).
+;(window as any).probe.resetLoops = async (loops: any[] = []) => {
+  const { LoopsModal } = await import('@wheelhouse/components/LoopsModal')
+  root?.unmount()
+  useStore.setState({ ...base, loaded: false, loops, modal: 'loops' })
+  root = createRoot(document.getElementById('root')!)
+  root.render(<LoopsModal />)
+}

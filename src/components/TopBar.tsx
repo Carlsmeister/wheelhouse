@@ -20,7 +20,7 @@ export function TopBar() {
   const [projMenu, setProjMenu] = useState(false)
   const [renaming, setRenaming] = useState<string | null>(null)
   const closeGesture = useRef(false)
-  const resets = useUsage((u) => u.limits?.limits[0]?.resets?.replace(/\s*\(.*\)$/, ''))
+  const resets = useUsage((u) => u.limits.claude.data?.limits[0]?.resets?.replace(/\s*\(.*\)$/, ''))
   const today = useUsage((u) => {
     const d = u.tokens?.claude.days[todayKey()]
     return u.tokens ? (d ? d[0] + d[1] + d[2] : 0) : null

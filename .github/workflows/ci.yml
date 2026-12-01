@@ -23,7 +23,8 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npx playwright install chromium
-      # Build must precede the tests: test/newer-board.test.mjs fails while dist/ is missing or older
-      # than the sources it covers, and the path-traversal test in test/server.test.mjs skips without it.
+      # Build must precede the tests: test/state-save-page.test.mjs and test/newer-board.test.mjs fail
+      # while dist/ is missing or older than the sources they cover, and the path-traversal test in
+      # test/server.test.mjs skips without it.
       - run: npm run build
       - run: npm test

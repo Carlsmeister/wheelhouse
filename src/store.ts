@@ -13,7 +13,7 @@ import {
 import { api, connectEvents, type LiveSession, type Loop, type LinkMode, type DiagramJob, type DocJob, type Scan, type ServerEvent, type Status } from './api'
 import { agentById } from '../shared/agents.js'
 import { CONSOLE_SIZE, GROUP_HEAD, GROUP_PAD, freeSpot, gridLayout, sizeOf, wouldCycle } from './layout'
-import { BOARD_VERSION, isNewerBoard, migrate } from './boardfile'
+import { BOARD_VERSION, isNewerBoard, migrate, type Board } from './boardfile'
 import type { TeamTemplate } from './teams'
 import type { ThemeMode } from './theme'
 import { GROUP_COLORS } from './palette'

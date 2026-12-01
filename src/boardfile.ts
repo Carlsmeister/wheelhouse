@@ -17,3 +17,8 @@ export function migrate(saved: unknown, initial: Board): Board {
     presets: Array.isArray(file.presets) ? file.presets : initial.presets,
   }
 }
+
+// A newer build may have fields this one would drop on save, so the caller must not load such a board.
+export function isNewerBoard(saved: unknown): boolean {
+  return isObject(saved) && typeof saved.version === 'number' && saved.version > BOARD_VERSION
+}

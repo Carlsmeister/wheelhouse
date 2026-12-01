@@ -13,7 +13,7 @@ import {
 import { api, connectEvents, type LiveSession, type Loop, type LinkMode, type DiagramJob, type DocJob, type Scan, type ServerEvent, type Status } from './api'
 import { agentById } from '../shared/agents.js'
 import { CONSOLE_SIZE, GROUP_HEAD, GROUP_PAD, freeSpot, gridLayout, sizeOf, wouldCycle } from './layout'
-import { BOARD_VERSION, migrate } from './boardfile'
+import { BOARD_VERSION, isNewerBoard, migrate } from './boardfile'
 import type { TeamTemplate } from './teams'
 import type { ThemeMode } from './theme'
 import { GROUP_COLORS } from './palette'
@@ -100,6 +100,7 @@ const DEFAULT_PRESETS: Preset[] = [
 type S = {
   ready: boolean
   loaded: boolean
+  newerBoard: boolean // the saved board comes from a newer build: it stays unloaded, so it is never saved over
   liveReady: boolean
   projects: Project[]
   active: string | null
@@ -393,6 +394,7 @@ export const useStore = create<S>((set, get) => {
   return {
     ready: false,
     loaded: false,
+    newerBoard: false,
     liveReady: false,
     projects: [],
     active: null,
@@ -429,6 +431,8 @@ export const useStore = create<S>((set, get) => {
           .getState()
           .then((saved) => {
             const { recovered, ...state } = saved as Partial<S> & { recovered?: string }
+            // Return, not throw: a throw lands in the retry below and fetches every second.
+            if (isNewerBoard(state)) return set({ newerBoard: true })
             set({ ...migrate(state, get()), loaded: true })
             set((s) => ({ ready: s.liveReady }))
             if (recovered === 'backup') get().notify('Your board file was damaged. It is back as it was at the last backup.')

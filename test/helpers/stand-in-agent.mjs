@@ -8,6 +8,8 @@ import WebSocket from 'ws'
 import { startServerFixture } from './server-fixture.mjs'
 
 export const MENU = 'Do you want to proceed?\n❯ 1. Yes\n  2. No\n'
+// The pointer starts on a refusal, so answering it needs no arrow keys (the stand-in never moves it).
+export const REFUSAL_MENU = 'Do you want to proceed?\n❯ 1. No\n  2. Yes\n'
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url))
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -17,11 +19,12 @@ const STAND_IN = `#!${process.execPath}
 const fs = require('fs')
 const path = require('path')
 const MENU = ${JSON.stringify(MENU)}
+const REFUSAL_MENU = ${JSON.stringify(REFUSAL_MENU)}
 const log = path.join(process.env.HOME, 'received-' + process.env.WHEELHOUSE_ID + '.log')
 const out = (text) => process.stdout.write(text)
 let showing = false
 let sticky = false
-const menu = () => { out('\\x1b[2J\\x1b[H' + MENU.replace(/\\n/g, '\\r\\n')); showing = true }
+const menu = (m = MENU) => { out('\\x1b[2J\\x1b[H' + m.replace(/\\n/g, '\\r\\n')); showing = true }
 process.stdin.setRawMode(true)
 out('STAND_IN_READY\\r\\n')
 if (fs.existsSync('ask-at-start')) menu()
@@ -33,6 +36,7 @@ process.stdin.on('data', (chunk) => {
   if (showing && text.includes('\\r')) {
     if (!sticky) { out('\\x1b[2J\\x1b[HANSWERED\\r\\n'); showing = false }
   } else if (text.includes('SHOW_STICKY_MENU')) { menu(); sticky = true }
+  else if (text.includes('SHOW_REFUSAL_MENU')) menu(REFUSAL_MENU)
   else if (text.includes('SHOW_MENU')) menu()
   else out(text.replace(/\\r|\\n/g, '\\r\\n'))
 })

@@ -4,7 +4,8 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import WebSocket from 'ws'
-import { startBoard } from './helpers/stand-in-agent.mjs'
+import { REFUSAL_MENU, startBoard } from './helpers/stand-in-agent.mjs'
+import { parseAsk } from '../shared/prompts.js'
 import { waitForShell } from './helpers/server-readiness.mjs'
 
 let board
@@ -184,3 +185,27 @@ test('a Return that answers a question shown at start ends idle, not done', asyn
   assert.ok(!statuses(id).includes('done'), `answering the start question reached done: ${statuses(id)}`)
   await close(id, ws)
 })
+
+// A refusal ends the turn, so what the agent prints after it settles to idle.
+for (const [id, where, answer] of [
+  ['hd-refuse-board', 'on the board', async (askId) => assert.equal((await board.api('POST', '/api/pty/hd-refuse-board/choose', { askId, index: 0 })).status, 200)],
+  ['hd-refuse-typed', 'in the terminal', async (_askId, ws) => key(ws, '\r')],
+]) {
+  test(`a hook-less turn whose question is refused ${where} ends idle, not done`, async () => {
+    const ws = await board.open(id)
+    await prompt(id, 'Start the job.')
+    assert.ok(await board.until(() => board.received(id).includes('Start the job.\r'), 8000), 'the prompt never went in')
+    await board.api('POST', `/api/pty/${id}/input`, { data: 'SHOW_REFUSAL_MENU' })
+    const askId = parseAsk(REFUSAL_MENU).id
+    assert.ok(await board.until(async () => (await board.sessions()).find((s) => s.id === id)?.ask?.id === askId, 8000), `never asked: ${statuses(id)}`)
+    await answer(askId, ws)
+    assert.ok(await board.until(async () => (await board.tail(id)).includes('ANSWERED'), 8000), 'the stand-in never got the answer')
+    // The CLI redraws after the refusal: output, then quiet.
+    await board.api('POST', `/api/pty/${id}/input`, { data: 'x' })
+    assert.ok(await board.until(async () => (await statusOf(id)) === 'idle', 8000), `never idle: ${statuses(id)}`)
+    await sleep(3500)
+    assert.equal(await statusOf(id), 'idle')
+    assert.ok(!statuses(id).includes('done'), `a refused turn reached done: ${statuses(id)}`)
+    await close(id, ws)
+  })
+}

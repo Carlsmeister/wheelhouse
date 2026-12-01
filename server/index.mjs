@@ -1067,7 +1067,9 @@ const server = http.createServer(async (req, res) => {
         writeTo(s, '\r')
         s.answered = body.askId
         publishAsk(s, null)
-        setStatus(s, isRefusal(before.options[index].label) ? 'idle' : 'working')
+        const refused = isRefusal(before.options[index].label)
+        if (refused) s.turn = false // a refusal ends a hook-less turn with no Done
+        setStatus(s, refused ? 'idle' : 'working')
         return json(res, 200, { ok: true })
       }
       // Esc interrupts an agent, but Claude fires no hook for it: look for its note in the transcript,
@@ -1375,6 +1377,7 @@ function attachPty(ws, q) {
       // A lone Return in the terminal answers the question, as a click on the board does: a menu the
       // CLI leaves on screen no longer holds prompts. Arrow keys only move its pointer.
       if (s.ask && m.d === '\r') {
+        if (isRefusal(s.ask.options[s.ask.selected]?.label ?? '')) s.turn = false // a refusal ends a hook-less turn
         s.answered = s.ask.id
         publishAsk(s, null)
       }

@@ -4,7 +4,7 @@ import { ChartColumn, ChevronLeft, CircleUserRound, KeyRound, Pencil, Plus, Rota
 import { api, type AgentUsage, type Limits, type Usage } from '../api'
 import { useStore, type Profile, type UsageView } from '../store'
 import { AGENTS, agentById } from '../../shared/agents.js'
-import { ago, LIMITS_AGENTS, limitsNote, limitsStatus, settleLimits, type LimitsAgent, type LimitsState } from '../limits'
+import { ago, LIMITS_AGENTS, limitsNote, limitsStatus, settleLimits, startLimits, type LimitsAgent, type LimitsState } from '../limits'
 import { AgentGlyph, ClaudeMark } from './icons'
 
 // ---------- data shared by the top-bar pill and the panel ----------
@@ -24,7 +24,7 @@ export function loadLimits(fresh = false) {
     const profile = settings.active?.[agent] ?? ''
     const now = useUsage.getState().limits[agent]
     if (!installed.includes(agent) || (now.busy && now.profile === profile)) continue
-    setLimits(agent, (s) => ({ ...s, busy: true, profile }))
+    setLimits(agent, (s) => startLimits(s, profile))
     api.limits(agent, profile, fresh).then(
       (data) => setLimits(agent, (s) => settleLimits(s, profile, { data })),
       (e) => setLimits(agent, (s) => settleLimits(s, profile, { error: (e as Error).message })),

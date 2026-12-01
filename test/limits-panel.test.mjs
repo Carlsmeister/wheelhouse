@@ -1,7 +1,7 @@
 // The usage panel's wording for plan limits (src/limits.ts runs as-is under Node's TypeScript type stripping).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { ago, limitsNote, limitsStatus, settleLimits } from '../src/limits.ts'
+import { ago, limitsNote, limitsStatus, settleLimits, startLimits } from '../src/limits.ts'
 
 const now = 1_800_000_000_000
 const data = (over = {}) => ({ at: now - 120_000, plan: null, limits: [{ title: 'Current session', pct: 37, resets: '1:49am' }], insights: [], unavailable: null, ...over })
@@ -44,6 +44,12 @@ test('settleLimits drops an answer for an account no longer in use', () => {
   assert.deepEqual(settleLimits(s, 'b', { data: data() }), { data: data(), error: null, busy: false, profile: 'b' })
   const kept = { data: data(), error: null, busy: true, profile: '' }
   assert.deepEqual(settleLimits(kept, '', { error: 'E' }), { data: data(), error: 'E', busy: false, profile: '' })
+})
+
+test('startLimits keeps figures for a refresh of the same account and drops them for another', () => {
+  const failed = { data: data(), error: 'E', busy: false, profile: 'a' }
+  assert.deepEqual(startLimits(failed, 'a'), { data: data(), error: 'E', busy: true, profile: 'a' })
+  assert.deepEqual(startLimits(failed, 'b'), { data: null, error: null, busy: true, profile: 'b' })
 })
 
 test('ago keeps its wording', () => {

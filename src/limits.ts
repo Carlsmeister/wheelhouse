@@ -12,6 +12,10 @@ export const ago = (t: number, now = Date.now()) => {
   return s < 30 ? 'just now' : s < 3600 ? `${Math.round(s / 60)} min ago` : `${Math.round(s / 3600)} h ago`
 }
 
+// A read starting: a refresh keeps its figures; another account's figures go, since the caption names the account.
+export const startLimits = (s: LimitsState, profile: string): LimitsState =>
+  s.profile === profile ? { ...s, busy: true } : { data: null, error: null, busy: true, profile }
+
 // An answer for an account no longer in use settles into nothing; a failed read keeps the figures it had.
 export function settleLimits(s: LimitsState, profile: string, read: { data: Limits } | { error: string }): LimitsState {
   if (s.profile !== profile) return s

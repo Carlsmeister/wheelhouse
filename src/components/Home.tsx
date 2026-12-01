@@ -101,12 +101,20 @@ export function FolderBrowser({ onPick, action }: { onPick: (path: string) => vo
         setDir(d)
         setTyped(d.path)
         setFilter('')
+        return d
       })
       .catch(() => useStore.getState().notify('Not a folder'))
 
   useEffect(() => {
     go()
   }, [])
+
+  // Opens the typed path as Enter sends it. onPick runs after go's catch, so its own errors are not "Not a folder".
+  const open = () => {
+    if (dir && typed === dir.path) onPick(dir.path)
+    else if (!typed.trim()) useStore.getState().notify('Not a folder')
+    else go(typed).then((d) => d && onPick(d.path))
+  }
 
   const shown = dir?.dirs.filter((d) => d.toLowerCase().includes(filter.toLowerCase())) ?? []
 
@@ -129,7 +137,7 @@ export function FolderBrowser({ onPick, action }: { onPick: (path: string) => vo
             <Search size={14} />
             <input placeholder="Filter" value={filter} onChange={(e) => setFilter(e.target.value)} />
           </div>
-          <button className="btn primary" onClick={() => dir && onPick(dir.path)}>
+          <button className="btn primary" onClick={open}>
             <Plus size={15} /> {action ?? `Open ${dir?.isRepo ? 'repo' : 'here'}`}
           </button>
         </div>

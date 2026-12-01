@@ -121,6 +121,7 @@ function readState() {
     return { recovered: 'empty' }
   }
 }
+const revisionOf = (board) => (Number.isSafeInteger(board?.revision) && board.revision >= 0 ? board.revision : null)
 
 // ---------- security: only our own pages may talk to us ----------
 const ALLOWED_HOSTS = new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`])
@@ -686,12 +687,15 @@ const readBody = (req, limit = 20 * 1024 * 1024) =>
     const chunks = []
     req.on('data', (c) => {
       size += c.length
-      if (size > limit) {
-        reject(new Error('body too large'))
-        req.destroy()
-      } else chunks.push(c)
+      // Keep reading past the limit, holding nothing: a destroyed request never receives its 413.
+      if (size > limit) chunks.length = 0
+      else chunks.push(c)
     })
-    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')))
+    req.on('end', () => {
+      if (size <= limit) return resolve(Buffer.concat(chunks).toString('utf8'))
+      const name = limit % (1024 * 1024) === 0 ? `${limit / 1024 / 1024} MB` : `${limit / 1024} KB`
+      reject(Object.assign(new Error(`request body is larger than the ${name} limit`), { status: 413 }))
+    })
     req.on('error', reject)
   })
 
@@ -928,11 +932,16 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, readState())
     }
     if (route === 'state' && req.method === 'PUT') {
-      const body = await readBody(req)
-      JSON.parse(body) // reject garbage before it overwrites good state
+      const board = JSON.parse(await readBody(req)) // reject garbage before it overwrites good state
+      if (!board || typeof board !== 'object' || Array.isArray(board)) return json(res, 400, { error: 'the board must be a JSON object' })
+      // shortcut: parses state.json on every save; keep the revision in memory if saves of large boards stall the event loop.
+      const current = revisionOf(readState()) ?? 0
+      const sent = revisionOf(board)
+      if (sent !== null && sent < current) return json(res, 409, { error: 'the board changed since this page loaded it' })
       backupState()
-      writeDurable(STATE_FILE, body)
-      return json(res, 200, { ok: true })
+      const revision = Math.max(current, sent ?? 0) + 1
+      writeDurable(STATE_FILE, JSON.stringify({ ...board, revision }))
+      return json(res, 200, { ok: true, revision })
     }
     if (route === 'sessions') return json(res, 200, [...sessions.values()].map(summary))
     if (route === 'agents') return json(res, 200, (!url.searchParams.has('refresh') && installed) || (await detectAgents()))
@@ -1138,7 +1147,7 @@ const server = http.createServer(async (req, res) => {
         if (id === 'read') return json(res, 200, docs.read(cwd, url.searchParams.get('id')))
         return json(res, 200, docs.library(cwd))
       } catch (e) {
-        return json(res, 400, { error: e.message })
+        return json(res, e.status ?? 400, { error: e.message })
       }
     }
     if (route === 'plan' && req.method === 'POST') {
@@ -1196,7 +1205,7 @@ const server = http.createServer(async (req, res) => {
         if (id === 'links') return json(res, 200, files.links(root))
         throw new Error('unknown files call')
       } catch (e) {
-        return json(res, 400, { error: e.message })
+        return json(res, e.status ?? 400, { error: e.message })
       }
     }
     if (route === 'ports') {
@@ -1240,6 +1249,7 @@ const server = http.createServer(async (req, res) => {
   } catch (e) {
     console.error(e)
     if (res.headersSent) return res.destroy()
+    if (e.status === 413) return json(res, 413, { error: e.message })
     return json(res, e instanceof URIError ? 400 : 500, { error: e instanceof URIError ? 'bad url' : 'server error' })
   }
 })

@@ -13,7 +13,7 @@ import {
 import { api, connectEvents, type LiveSession, type Loop, type LinkMode, type DiagramJob, type DocJob, type Scan, type ServerEvent, type Status } from './api'
 import { agentById } from '../shared/agents.js'
 import { CONSOLE_SIZE, GROUP_HEAD, GROUP_PAD, freeSpot, gridLayout, sizeOf, wouldCycle } from './layout'
-import { BOARD_VERSION, isNewerBoard, migrate } from './boardfile'
+import { BOARD_VERSION, isNewerBoard, migrate, type Board } from './boardfile'
 import type { TeamTemplate } from './teams'
 import type { ThemeMode } from './theme'
 import { GROUP_COLORS } from './palette'
@@ -430,6 +430,8 @@ export const useStore = create<S>((set, get) => {
         api
           .getState()
           .then((saved) => {
+            boardRevision = revisionOf(saved)
+            lastContent = serverContent(saved)
             const { recovered, ...state } = saved as Partial<S> & { recovered?: string }
             // Return, not throw: a throw lands in the retry below and fetches every second.
             if (isNewerBoard(state)) return set({ newerBoard: true })
@@ -1005,13 +1007,29 @@ export const useStore = create<S>((set, get) => {
 })
 
 // ---------- persistence ----------
+// The revision this page last loaded or saved; every save sends it, so the server can refuse a stale one.
+let boardRevision = 0
+const revisionOf = (board: Record<string, unknown>) => (typeof board.revision === 'number' ? board.revision : 0)
+// A board without what each window keeps for itself: the project and workspace it shows, its pan and zoom, and React
+// Flow's measured node sizes. A resize stays content: it writes width, height and style too.
+// A key order the two sides do not share reads as a difference, never as a match.
+const contentOf = (b: Board) =>
+  JSON.stringify([
+    b.projects.map(({ activeWs: _a, ...p }) => ({ ...p, workspaces: p.workspaces.map(({ viewport: _v, ...w }) => ({ ...w, nodes: w.nodes.map(({ measured: _m, ...n }) => n) })) })),
+    b.settings,
+    b.presets,
+  ])
+// Settings start empty here, so a key only this page holds counts as a difference rather than merging in.
+const serverContent = (saved: unknown) => contentOf(migrate(saved, { ...useStore.getState(), settings: {} as Settings }))
+// The content this page last loaded, saved or reloaded: a refused save whose server board still holds it lost nothing.
+let lastContent = ''
 const snapshot = () => {
   const { projects, active, settings, presets } = useStore.getState()
   const clean = projects.map((p) => ({
     ...p,
     workspaces: p.workspaces.map((w) => ({ ...w, nodes: w.nodes.map(({ selected: _s, dragging: _d, ...n }) => n) })),
   }))
-  return { version: BOARD_VERSION, projects: clean, active, settings, presets }
+  return { version: BOARD_VERSION, revision: boardRevision, projects: clean, active, settings, presets }
 }
 
 // One PUT in flight at a time: two racing uploads could land an older state last.
@@ -1022,17 +1040,29 @@ let saveFailures = 0
 const MAX_SAVE_RETRY_MS = 30_000
 const SAVE_FAILURES_BEFORE_TELLING = 3
 async function save() {
+  clearTimeout(saveTimer)
   saveTimer = undefined
   if (saving) return void (dirty = true)
   saving = true
+  const body = snapshot()
   try {
-    await api.putState(snapshot())
+    const { revision } = await api.putState(body)
+    if (typeof revision === 'number') boardRevision = revision
+    lastContent = contentOf(body)
     saveFailures = 0
   } catch (e) {
-    // Nothing is lost while the page stays open: the board goes on trying, and says so only if it lasts.
-    saveFailures++
-    if (saveFailures === SAVE_FAILURES_BEFORE_TELLING) useStore.getState().notify(`Your board could not be saved: ${(e as Error).message}. Still trying.`)
-    saveTimer = setTimeout(save, Math.min(MAX_SAVE_RETRY_MS, 1000 * 2 ** saveFailures))
+    const status = (e as { status?: number }).status
+    if (status === 409) {
+      saveFailures = 0
+      await settleStaleSave(body).catch(retrySave)
+    } else if (status === 413) {
+      saveFailures = 0
+      const mb = (new Blob([JSON.stringify(snapshot())]).size / 1024 / 1024).toFixed(1)
+      notifyWhenSeen(`Your board is too large to save: it is ${mb} MB. Pasted images make a board this large; remove some and it saves again.`)
+    } else {
+      // Any other failure loses nothing while the page stays open: the board goes on trying, and says so only if it lasts.
+      retrySave(e)
+    }
   } finally {
     saving = false
     if (dirty) {
@@ -1042,8 +1072,39 @@ async function save() {
   }
 }
 
+// A save the server refused as stale, judged on content so that another window's pan, zoom or switch costs no edit.
+async function settleStaleSave(body: Board) {
+  const saved = await api.getState()
+  boardRevision = revisionOf(saved)
+  const theirs = serverContent(saved)
+  // Two windows apply the same broadcast patch (a console's new session id) and both save it: nothing was lost.
+  if (theirs === contentOf(body)) return void (lastContent = theirs)
+  // The other window changed only its view: save this board over it straight away, as `save`'s finally does for dirty.
+  if (theirs === lastContent) return void (dirty = true)
+  lastContent = theirs
+  useStore.setState(migrate(saved, useStore.getState()))
+  clearTimeout(saveTimer)
+  saveTimer = undefined
+  dirty = false
+  notifyWhenSeen('This board was changed in another window, so it now shows that version. Your latest changes here were not saved.')
+}
+
+// A refused save is often the one leaving the page fires: its notice waits for the page to show again, or it fades unseen.
+function notifyWhenSeen(msg: string) {
+  if (document.visibilityState !== 'hidden') return useStore.getState().notify(msg)
+  addEventListener('visibilitychange', () => useStore.getState().notify(msg), { once: true }) // from hidden, the next change is to visible
+}
+
+// Try the save again with a growing delay, and tell the user once failures pile up.
+function retrySave(e: unknown) {
+  saveFailures++
+  if (saveFailures === SAVE_FAILURES_BEFORE_TELLING) useStore.getState().notify(`Your board could not be saved: ${(e as Error).message}. Still trying.`)
+  saveTimer = setTimeout(save, Math.min(MAX_SAVE_RETRY_MS, 1000 * 2 ** saveFailures))
+}
+
 useStore.subscribe((s, prev) => {
-  if (!s.loaded) return
+  // A board just read from the server holds nothing new, and saving it would make every other open page stale.
+  if (!s.loaded || !prev.loaded) return
   if (s.projects === prev.projects && s.active === prev.active && s.settings === prev.settings && s.presets === prev.presets) return
   clearTimeout(saveTimer)
   saveTimer = setTimeout(save, 400)
@@ -1064,6 +1125,7 @@ addEventListener('visibilitychange', () => {
   save()
 })
 const KEEPALIVE_LIMIT = 60_000
+// A stale page's last save is refused and lost here: the page cannot reload while it goes away.
 addEventListener('pagehide', () => {
   if (!saveTimer) return
   clearTimeout(saveTimer)

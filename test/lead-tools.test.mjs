@@ -187,6 +187,7 @@ test("a lead's team tools answer only with its own secret", async () => {
   assert.equal(both.status, 200)
   assert.equal((await both.json()).length, 2)
   assert.equal((await board.api('POST', '/mcp/l-a', batch)).status, 403)
+  assert.deepEqual(await answer(await board.api('POST', own, 'x'.repeat(1024 * 1024 + 1))), [413, { error: 'request body is larger than the 1 MB limit' }])
 
   await closeConsole('l-a')
   await openConsole('l-a', 'claude', { lead: true })

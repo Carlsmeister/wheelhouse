@@ -87,8 +87,9 @@ test('a save above the 20 MB limit gets 413 naming the limit and leaves state.js
 })
 
 // POST /api/pty/<id>/<action> is left out: it reads its body only for a live console, through the same readBody and shared catch.
+// So is /mcp/<id>/<secret>, read only for a live lead holding its secret: test/lead-tools.test.mjs checks its limit.
 const ROUTES = [
-  ['/mcp/x', '1 MB'], ['/api/hook/x/Stop', '1 MB'], ['/api/handoff', '64 KB'], ['/api/reveal', '64 KB'],
+  ['/api/hook/x/Stop', '1 MB'], ['/api/handoff', '64 KB'], ['/api/reveal', '64 KB'],
   ['/api/scan', '64 KB'], ['/api/diagram', '64 KB'], ['/api/docs', '64 KB'], ['/api/plan', '512 KB'],
   ['/api/git/x', '256 KB'], ['/api/files/write', '2 MB'], ['/api/visible', '256 KB'], ['/api/loops', '1 MB'],
 ]

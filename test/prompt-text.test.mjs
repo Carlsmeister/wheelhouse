@@ -36,3 +36,13 @@ test('a prompt of only control characters is refused', async () => {
   assert.equal((await board.sessions()).find((s) => s.id === 'p-empty').status, status)
   await board.api('DELETE', '/api/pty/p-empty'); ws.close()
 })
+
+test('a prompt that is only whitespace once control characters are removed is refused', async () => {
+  const ws = await board.open('p-blank')
+  const res = await board.api('POST', '/api/pty/p-blank/input', { prompt: '\x07  ' })
+  assert.equal(res.status, 400)
+  assert.equal((await res.json()).error, EMPTY_REFUSAL)
+  await sleep(1500)
+  assert.equal(board.received('p-blank'), '')
+  await board.api('DELETE', '/api/pty/p-blank'); ws.close()
+})

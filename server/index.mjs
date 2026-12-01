@@ -452,7 +452,7 @@ const questionOnScreen = async (s) => {
 function sendPrompt(s, raw, wanted = () => true) {
   if (s.agent.cmd === '') throw new Error('This console is a plain shell: it would run the text as commands. Send it to an agent console.')
   const text = raw.replace(CONTROLS, '')
-  if (!text) throw new Error('The prompt is empty once control characters are removed.')
+  if (!text.trim()) throw new Error('The prompt is empty once control characters are removed.')
   // A busy Claude queues the prompt: no hook until it gets to it. Read at the call, since the routes
   // set `working` right after this returns, and again only after a wait.
   let busy = s.status === 'working'

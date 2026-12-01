@@ -37,7 +37,7 @@ export type Subagent = { id: string; type: string; task: string; status: 'runnin
 // A question read off the agent's screen (shared/prompts.js).
 export type Ask = { id: string; question: string; options: { label: string; hint: string }[]; selected: number }
 export type ConversationItem = { kind: 'user' | 'agent' | 'step' | 'note'; text: string; failed?: boolean; pending?: boolean }
-export type LiveSession = { id: string; agent: string; status: Status; statusAt?: number; cwd: string; paused: boolean; subagents?: Subagent[]; ask?: Ask | null; activity?: string | null; started?: boolean; tick?: number }
+export type LiveSession = { id: string; agent: string; status: Status; statusAt?: number; cwd: string; paused: boolean; subagents?: Subagent[]; ask?: Ask | null; activity?: string | null; started?: boolean; held?: boolean; tick?: number }
 export type Status = 'idle' | 'working' | 'needs' | 'done'
 // What fills a Claude session's memory (shared/context.js).
 export type ContextReport = { used: number; window: number; model: string; parts: { label: string; tokens: number }[]; biggest: { label: string; tokens: number }[] }
@@ -95,6 +95,7 @@ export type Loop = {
   finishedReason?: string
   background?: boolean // false: pauses while its consoles are on a workspace tab out of view
   nextAt?: number // next scheduled round
+  note?: string // why the loop skips some of its consoles
 }
 
 export const api = {
@@ -167,6 +168,7 @@ export type ServerEvent =
   | { type: 'subagents'; id: string; subagents: Subagent[] }
   | { type: 'ask'; id: string; ask: Ask | null }
   | { type: 'activity'; id: string; text: string | null }
+  | { type: 'held'; id: string; held: boolean }
   | { type: 'conversation'; id: string; started: boolean }
   | { type: 'handoff'; from: string; to: string; state: 'summarizing' | 'sent' | 'failed' }
   | { type: 'helper'; parent: string; id: string; name: string; agent: string; role: string; cwd: string; yolo: boolean }

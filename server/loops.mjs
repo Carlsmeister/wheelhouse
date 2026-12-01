@@ -9,7 +9,7 @@ import { writeDurable } from './durable.mjs'
 const FILE = path.join(process.env.WHEELHOUSE_DATA || path.join(os.homedir(), '.wheelhouse'), 'loops.json')
 const SHELL = process.env.SHELL || '/bin/zsh'
 const COOLDOWN_MS = 10_000
-const TYPING_MS = 5_000 // no loop types into a console the user touched this recently
+export const TYPING_MS = 5_000 // no automatic prompt types into a console the user touched this recently
 const ECHO_MS = 2_000 // output right after a fire is the echo of our own instruction
 const MAX_TIMER = 2 ** 31 - 1 // setTimeout/setInterval treat anything larger as 1ms
 
@@ -23,7 +23,9 @@ export function createLoops({ sessions, sendPrompt, broadcast, run }) {
   const lastFire = new Map()
   const tails = new Map() // recent output for regex triggers
   const inFlight = new Set() // goal check or prompt under way
+  const pending = new Set() // a prompt sent and not yet settled: it may be held behind a question
   const deferred = new Map() // trigger that landed in the cooldown or while the user was typing
+  const pauses = new WeakMap() // loop -> times the user turned it off: a prompt sent before a pause is dropped
 
   const keyOf = (loop, s) => `${loop.id}:${s.id}`
   const forget = (match) => {
@@ -93,12 +95,23 @@ export function createLoops({ sessions, sendPrompt, broadcast, run }) {
       // The goal check can take minutes: the loop may be gone and the consoles may have moved on.
       if (loops.get(loop.id) !== loop || !loop.active) return
       if (met) return finish(loop, 'goal met')
-      const live = list.filter((s) => sessions.get(s.id) === s && !s.paused && (now || loop.trigger?.type !== 'idle' || settled(s)))
-      if (!live.length) return // nothing was sent, so this does not count as a run
+      const skipsShell = list.some((s) => !s.agent.cmd)
+      if (skipsShell) loop.note = 'Skips plain shells: they would run the instruction as commands.'
+      const live = list.filter((s) => sessions.get(s.id) === s && s.agent.cmd && !s.paused && !pending.has(keyOf(loop, s)) && (now || loop.trigger?.type !== 'idle' || settled(s)))
+      if (!live.length) {
+        if (skipsShell) publish() // the board shows the note even though nothing was sent
+        return // nothing was sent, so this does not count as a run
+      }
+      const pausedBefore = pauses.get(loop)
+      // Deleting or pausing the loop withdraws a prompt still held; finishing on its own does not.
+      const wanted = () => loops.get(loop.id) === loop && pauses.get(loop) === pausedBefore
       for (const s of live) {
-        lastFire.set(keyOf(loop, s), Date.now())
-        tails.delete(keyOf(loop, s))
-        sendPrompt(s, loop.instruction)
+        const key = keyOf(loop, s)
+        lastFire.set(key, Date.now())
+        tails.delete(key)
+        const sent = sendPrompt(s, loop.instruction, wanted) // added to pending after: a refused prompt throws first
+        pending.add(key)
+        sent.finally(() => pending.delete(key))
       }
       loop.runs = (loop.runs || 0) + 1
       loop.lastRunAt = Date.now()
@@ -242,7 +255,10 @@ export function createLoops({ sessions, sendPrompt, broadcast, run }) {
       delete loop.finishedReason
       schedule(loop)
       publish()
-    } else if (!on && loop.active) finish(loop, 'turned off')
+    } else if (!on && loop.active) {
+      pauses.set(loop, (pauses.get(loop) || 0) + 1)
+      finish(loop, 'turned off')
+    }
     return loop
   }
 

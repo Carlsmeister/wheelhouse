@@ -204,6 +204,7 @@ function LoopList({ loops, onEdit }: { loops: Loop[]; onEdit: (l: Loop) => void 
                 {l.name} <span className="runs">{l.runs} run{l.runs === 1 ? '' : 's'}</span>
               </div>
               <div className="what">{l.active ? describe(l) : `Stopped: ${l.finishedReason}`}</div>
+              {l.note && <div className="what">{l.note}</div>}
               <div className="instr">{l.instruction}</div>
             </span>
             {left !== null && (

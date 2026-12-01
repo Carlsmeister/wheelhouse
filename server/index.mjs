@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url'
 import { WebSocketServer } from 'ws'
 import pty from 'node-pty'
 import { AGENTS, agentById } from '../shared/agents.js'
-import { createLoops } from './loops.mjs'
+import { createLoops, TYPING_MS } from './loops.mjs'
 import { copyFromVibeboard } from './migrate.mjs'
 import { writeDurable } from './durable.mjs'
 import { readConversation, readTranscript } from './transcript.mjs'
@@ -150,11 +150,12 @@ const broadcast = (msg) => {
   for (const c of eventClients) if (c.readyState === 1) c.send(s)
 }
 
-const summary = (s) => ({ id: s.id, agent: s.agent.id, status: s.status, statusAt: s.statusAt, cwd: s.cwd, paused: s.paused, pid: s.pty.pid, subagents: [...s.subagents.values()], ask: s.ask, activity: s.activity, started: !!s.started })
+const summary = (s) => ({ id: s.id, agent: s.agent.id, status: s.status, statusAt: s.statusAt, cwd: s.cwd, paused: s.paused, pid: s.pty.pid, subagents: [...s.subagents.values()], ask: s.ask, activity: s.activity, started: !!s.started, held: !!s.held })
 
 // Every console also draws into an invisible screen, so a question from the agent can be read off it
-// and offered as buttons. The agents' own menus stay the source of truth.
-const readScreen = (s) => new Promise((resolve) => s.screen.write('', () => resolve(parseAsk(screenOf(s.screen)))))
+// and offered as buttons. The agents' own menus stay the source of truth. The callback still runs
+// when the console exits mid-read, after its screen is disposed: that screen is not read.
+const readScreen = (s) => new Promise((resolve) => s.screen.write('', () => resolve(sessions.get(s.id) === s ? parseAsk(screenOf(s.screen)) : null)))
 
 function publishAsk(s, ask) {
   if (ask?.id === s.ask?.id && ask?.selected === s.ask?.selected) return
@@ -162,6 +163,13 @@ function publishAsk(s, ask) {
   s.ask = ask
   broadcast({ type: 'ask', id: s.id, ask })
   if (fresh) setStatus(s, 'needs')
+}
+
+// Whether an automatic prompt waits behind a question in this console.
+function setHeld(s, held) {
+  if (held === !!s.held) return
+  s.held = held
+  broadcast({ type: 'held', id: s.id, held })
 }
 
 // Something new is in the transcript: open conversations read it again. The hook can fire a moment
@@ -330,11 +338,13 @@ function spawnSession({ id, agentId, cwd, cols, rows, sessionId, resume, yolo, l
     // A repaint after a resize is not activity: it would flip status and re-match output triggers.
     if (Date.now() < s.quietUntil) return
     loops.onOutput(s, d)
-    // Agents without hooks: status from output activity.
+    // Agents without hooks: status from output activity. A question on screen stays `needs` while it
+    // is redrawn, and until it is answered.
     if (!agent.hooks) {
-      setStatus(s, 'working')
+      if (!s.ask) setStatus(s, 'working')
       clearTimeout(s.idleTimer)
-      s.idleTimer = setTimeout(() => setStatus(s, 'idle'), 2500)
+      const settle = () => (s.ask ? (s.idleTimer = setTimeout(settle, 2500)) : setStatus(s, 'idle'))
+      s.idleTimer = setTimeout(settle, 2500)
     }
   })
   p.onExit(({ exitCode }) => {
@@ -418,19 +428,56 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const SUBMIT_WAIT_MS = 1500
 const INPUT_LINES = 8
 const stillTyped = (s, text) =>
-  new Promise((resolve) => s.screen.write('', () => resolve(screenOf(s.screen).split('\n').slice(-INPUT_LINES).join('\n').includes(text.trim().slice(0, 20)))))
+  new Promise((resolve) => s.screen.write('', () => resolve(sessions.get(s.id) === s && screenOf(s.screen).split('\n').slice(-INPUT_LINES).join('\n').includes(text.trim().slice(0, 20)))))
 
-function sendPrompt(s, text) {
-  const busy = s.status === 'working' // a busy Claude queues the prompt: no hook until it gets to it
+// Removed from prompt text: the C0 controls but newline and tab, DEL, and the C1 controls.
+const CONTROLS = /[\x00-\x08\x0b-\x1f\x7f-\x9f]/g
+
+// A prompt typed over a question would answer it: it waits until the question is answered or gone,
+// and until the user has stopped typing in the console.
+const HOLD_POLL_MS = 250
+const asking = (s) => !!s.ask || s.status === 'needs'
+const typing = (s) => Date.now() - s.lastInputAt < TYPING_MS
+// What the screen shows right now, before the 150 ms ask timer publishes it. A menu answered on the
+// board but left on screen does not count. A console that exits mid-read counts as asking, so no
+// Return follows; the caller then finds it gone and drops the prompt.
+const questionOnScreen = async (s) => {
+  const ask = await readScreen(s)
+  return sessions.get(s.id) !== s || (!!ask && ask.id !== s.answered)
+}
+
+// Resolves true once the Return went in, false when the prompt was dropped: its console exited, a
+// question came up after the text was typed, or `wanted` said no while it was held or just before
+// typing. It never rejects, so the prompts behind it still run.
+function sendPrompt(s, raw, wanted = () => true) {
+  if (s.agent.cmd === '') throw new Error('This console is a plain shell: it would run the text as commands. Send it to an agent console.')
+  const text = raw.replace(CONTROLS, '')
+  if (!text.trim()) throw new Error('The prompt is empty once control characters are removed.')
+  // A busy Claude queues the prompt: no hook until it gets to it. Read at the call, since the routes
+  // set `working` right after this returns, and again only after a wait.
+  let busy = s.status === 'working'
   s.queue = (s.queue || Promise.resolve()).then(async () => {
+    let waited = false
+    while (sessions.get(s.id) === s && wanted()) {
+      const question = asking(s) || (await questionOnScreen(s))
+      setHeld(s, question && sessions.get(s.id) === s)
+      if (!question && !typing(s)) break
+      waited = true
+      await sleep(HOLD_POLL_MS)
+    }
+    setHeld(s, false)
+    if (sessions.get(s.id) !== s || !wanted()) return false
+    if (waited) busy = s.status === 'working'
     const taken = s.submits || 0
     writeTo(s, text.includes('\n') ? `\x1b[200~${text}\x1b[201~` : text)
     await sleep(120)
+    if (sessions.get(s.id) !== s || asking(s) || (await questionOnScreen(s))) return false
     writeTo(s, '\r')
     await sleep(150)
-    if (!s.agent.hooks || busy || text.includes('\n')) return // a pasted block shows as "[Pasted text]", not as itself
+    if (!s.agent.hooks || busy || text.includes('\n')) return true // a pasted block shows as "[Pasted text]", not as itself
     await sleep(SUBMIT_WAIT_MS)
-    if (sessions.get(s.id) === s && (s.submits || 0) === taken && !s.ask && (await stillTyped(s, text))) writeTo(s, '\r')
+    if (sessions.get(s.id) === s && (s.submits || 0) === taken && !s.ask && (await stillTyped(s, text)) && !typing(s)) writeTo(s, '\r')
+    return true
   })
   return s.queue
 }
@@ -935,8 +982,13 @@ const server = http.createServer(async (req, res) => {
         broadcast({ type: 'handoff', from: from.id, to: to.id, state: 'failed' })
         return json(res, 409, { error: `${toName} stopped before the hand-off arrived` })
       }
-      sendPrompt(to, linkMessage(mode, { fromName, brief, reply: needsBrief ? '' : said(), role: typeof body.role === 'string' ? body.role : '' }))
-      setStatus(to, 'working')
+      try {
+        sendPrompt(to, linkMessage(mode, { fromName, brief, reply: needsBrief ? '' : said(), role: typeof body.role === 'string' ? body.role : '' }))
+      } catch (e) {
+        broadcast({ type: 'handoff', from: from.id, to: to.id, state: 'failed' })
+        return json(res, 400, { error: e.message })
+      }
+      if (!asking(to)) setStatus(to, 'working') // a held prompt leaves `needs` standing
       broadcast({ type: 'handoff', from: from.id, to: to.id, state: 'sent' })
       return json(res, 200, { ok: true, sent: true })
     }
@@ -952,8 +1004,12 @@ const server = http.createServer(async (req, res) => {
       const body = JSON.parse((await readBody(req, 1024 * 1024)) || '{}')
       if (action === 'input') {
         if (body.prompt) {
-          sendPrompt(s, String(body.prompt))
-          setStatus(s, 'working') // not idle: that would let an idle loop type over this prompt
+          try {
+            sendPrompt(s, String(body.prompt))
+          } catch (e) {
+            return json(res, 400, { error: e.message })
+          }
+          if (!asking(s)) setStatus(s, 'working') // not idle: that would let an idle loop type over this prompt
         } else {
           writeTo(s, String(body.data ?? ''))
           if (s.status === 'done') setStatus(s, 'idle')
@@ -1273,6 +1329,15 @@ function attachPty(ws, q) {
       s.pty.write(m.d)
       s.lastInputAt = Date.now()
       if (s.status === 'done') setStatus(s, 'idle')
+      // Claude fires no hook when its question is answered or escaped in the terminal; its hooks set the next status.
+      // Only a lone Return or Esc counts: a paste that carries Return answers nothing.
+      else if (s.status === 'needs' && s.agent.hooks && (m.d === '\r' || m.d === '\x1b')) setStatus(s, 'idle')
+      // A lone Return in the terminal answers the question, as a click on the board does: a menu the
+      // CLI leaves on screen no longer holds prompts. Arrow keys only move its pointer.
+      if (s.ask && m.d === '\r') {
+        s.answered = s.ask.id
+        publishAsk(s, null)
+      }
     } else if (m.t === 'r') {
       const c = dim(m.cols, 500, 0)
       const r = dim(m.rows, 300, 0)

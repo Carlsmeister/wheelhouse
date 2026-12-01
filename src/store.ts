@@ -33,6 +33,7 @@ export type ConsoleData = {
   resumeNext?: boolean
   role?: string // what this agent is for; travels with every hand-off it receives
   lead?: boolean // a Claude that can bring in helper consoles (server/helpers.mjs)
+  helpersYolo?: boolean // a lead whose helpers auto-approve too, when it does: the user turned it on
   profile?: string // account profile id: runs the CLI on that profile's own sign-in
   view?: 'simple' | 'terminal' // what the console shows; a console saved before this existed is a terminal
   epoch: number
@@ -71,7 +72,7 @@ export type Modal = null | 'mission' | 'loops' | 'memory' | 'usage' | 'composer'
 // A second sign-in of a CLI (its own config folder on disk), so two accounts can run side by side.
 export type Profile = { id: string; name: string; agent: string }
 // `active`: the profile each CLI's new consoles start on (none: the CLI's own default sign-in).
-export type Settings = { theme?: ThemeMode; simpleView?: boolean; yolo: boolean; fontSize: number; defaultAgent: string; speak?: boolean; notify?: boolean; profiles?: Profile[]; active?: Record<string, string> }
+export type Settings = { theme?: ThemeMode; simpleView?: boolean; yolo: boolean; helpersYolo?: boolean; fontSize: number; defaultAgent: string; speak?: boolean; notify?: boolean; profiles?: Profile[]; active?: Record<string, string> }
 export type UsageView = 'usage' | 'tokens' | 'accounts'
 
 // Stable fallback so selectors never return a fresh [] (that re-renders forever).
@@ -697,6 +698,7 @@ export const useStore = create<S>((set, get) => {
           view: consoleView(agent),
           epoch: 0,
           ...(account ? { profile: account } : {}),
+          ...(extra?.lead && get().settings.helpersYolo ? { helpersYolo: true } : {}),
           ...extra,
         },
       }

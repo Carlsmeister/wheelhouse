@@ -257,6 +257,7 @@ Wheelhouse runs whichever of them are installed and on your `PATH`.
 - **Web pages inside the board** are kept apart from it. In the app they cannot use your camera,
   microphone, location or notifications.
 - **Agents keep their usual permission prompts.** **Auto-approve** (Claude's `--dangerously-skip-permissions`) is off unless you turn it on.
+  A lead's helpers get it only when the lead has it and you also turned on **Helpers of new leads do not ask either**.
 - **What leaves your Mac:**
   - Wheelhouse itself sends nothing anywhere; the agents talk to their own providers as they always do;
   - dictation uses the browser's speech service, which may send audio to its vendor;

@@ -298,7 +298,7 @@ function holdOutput(s) {
   }
 }
 
-function spawnSession({ id, agentId, cwd, cols, rows, sessionId, resume, yolo, lead, profile, dirs }) {
+function spawnSession({ id, agentId, cwd, cols, rows, sessionId, resume, yolo, lead, helpersYolo, profile, dirs }) {
   const agent = agentById(agentId)
   if (!agent) throw new Error(`unknown agent ${agentId}`)
   // A project folder that has gone away must not quietly become $HOME (maybe in YOLO).
@@ -320,7 +320,8 @@ function spawnSession({ id, agentId, cwd, cols, rows, sessionId, resume, yolo, l
     env: { ...CLEAN_ENV, ...account, WHEELHOUSE_ID: id, COLORTERM: 'truecolor', TERM_PROGRAM: 'wheelhouse' },
   })
   const screen = new headless.Terminal({ cols: cols || 100, rows: rows || 30, scrollback: 0, allowProposedApi: true })
-  const s = { id, agent, cwd: dir, yolo: !!yolo, lead: !!leadSecret, leadSecret, profile, pty: p, screen, ask: null, activity: null, outbox: '', flushTimer: null, unacked: new Map(), paused_output: false, stallTimer: null, buf: '', status: 'idle', statusAt: Date.now(), clients: new Set(), paused: false, idleTimer: null, quietUntil: 0, lastInputAt: 0, lastOutputAt: 0, subagents: new Map() }
+  // A lead's helpers skip permissions only when the lead does and the board asked for it too.
+  const s = { id, agent, cwd: dir, yolo: !!yolo, lead: !!leadSecret, leadSecret, helpersYolo: !!(leadSecret && yolo && helpersYolo), profile, pty: p, screen, ask: null, activity: null, outbox: '', flushTimer: null, unacked: new Map(), paused_output: false, stallTimer: null, buf: '', status: 'idle', statusAt: Date.now(), clients: new Set(), paused: false, idleTimer: null, quietUntil: 0, lastInputAt: 0, lastOutputAt: 0, subagents: new Map() }
   p.onData((d) => {
     s.buf = s.buf.length + d.length > MAX_BUF ? (s.buf + d).slice(-MAX_BUF) : s.buf + d
     s.lastOutputAt = Date.now()
@@ -1320,6 +1321,7 @@ function attachPty(ws, q) {
         resume: q.get('resume'),
         yolo: q.get('yolo') === '1',
         lead: q.get('lead') === '1',
+        helpersYolo: q.get('helpersYolo') === '1',
         profile: q.get('profile') || undefined,
         dirs: connectedFolders(q.get('dirs')),
       })

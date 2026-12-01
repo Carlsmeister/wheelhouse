@@ -105,6 +105,15 @@ export function SettingsModal() {
               <div style={{ color: 'var(--muted)', fontSize: 12 }}>Claude runs with --dangerously-skip-permissions. Only on projects you trust.</div>
             </span>
           </div>
+          {settings.yolo && (
+            <div className="toggle-row">
+              <button className={`toggle ${settings.helpersYolo ? 'on' : ''}`} onClick={() => patch({ helpersYolo: !settings.helpersYolo })} />
+              <span>
+                Helpers of new leads do not ask either
+                <div style={{ color: 'var(--muted)', fontSize: 12 }}>Off: a lead's helpers ask before acting, even when the lead itself does not.</div>
+              </span>
+            </div>
+          )}
           <div className="toggle-row">
             <button
               className={`toggle ${settings.notify !== false ? 'on' : ''}`}

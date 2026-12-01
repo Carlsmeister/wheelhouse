@@ -29,9 +29,9 @@ How each one looks, Needs you's ring, head and dot included: [DESIGN.md](../DESI
 
 - **Paused and Stopped are exact for every agent**: the board pauses and stops the process itself.
 - **Codex's Done holds through its redraw only.** Codex redraws as its turn ends, so output in the
-  2 s after the turn-complete notice leaves Done standing. Output after that is a turn Codex
-  started by itself, such as a message queued during the last one: it sets Working, and that
-  turn's notice sets Done again. A key pressed in its console moves Done to Ready, a prompt to
+  2 s after the turn-complete notice leaves Done standing. Output after that is taken for a turn
+  Codex started by itself, such as a message queued during the last one: it sets Working, and
+  that turn's notice sets Done again. A key pressed in its console moves Done to Ready, a prompt to
   Working.
 - **Codex's notices are unverified.** The board asks Codex for them per session with `-c` flags
   (`tui.notifications`, `tui.notification_method="osc9"`, `tui.notification_condition="always"`). The byte sequences the board reads
@@ -70,6 +70,8 @@ or the agent's next signal sets the status.
   transcript would have left Working standing. No idle notice followed within 80 s.
 - **A plain shell reads Ready while a silent command runs**, such as `sleep`, and Working for
   2.5 s when its prompt comes back.
+- **A Codex redraw that runs past 2 s reads as a new turn**: Done gives way to Working, then
+  Ready. The 2 s is a guess, never measured on real Codex output.
 
 ## Observed 2026-12-01
 

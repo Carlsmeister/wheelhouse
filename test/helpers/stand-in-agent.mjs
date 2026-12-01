@@ -41,6 +41,11 @@ process.stdin.on('data', (chunk) => {
     for (let i = 1; i <= 20; i++) setTimeout(() => out('next ' + i + '\\r\\n'), 3000 + i * 50)
     setTimeout(() => out('\\x1b]9;Created next.txt\\x07'), 4500)
   }
+  // The same, but its lines start 1 s after the notice, inside Done's 2 s, and run on to 3.5 s.
+  if (text.includes('STAND_IN_EARLY_TURN')) {
+    for (let i = 1; i <= 25; i++) setTimeout(() => out('early ' + i + '\\r\\n'), 1000 + i * 100)
+    setTimeout(() => out('\\x1b]9;Created early.txt\\x07'), 4500)
+  }
   // Ctrl-C drops the menu back to the prompt, as Gemini and Codex do.
   if (showing && text === '\\x03') { out('\\x1b[2J\\x1b[Hprompt>\\r\\n'); showing = false }
   else if (showing && text.includes('\\r')) {

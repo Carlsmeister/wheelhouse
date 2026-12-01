@@ -224,17 +224,23 @@ test("Codex's turn-complete notice sets Done that redraws keep until the person 
   await close('x-done', ws)
 })
 
-test('a turn Codex starts by itself after its Done sets Working, and its notice sets and broadcasts Done again', { timeout: 30000 }, async () => {
-  const ws = await board.open('x-next', { agent: 'codex' })
-  const statuses = () => seen.filter((e) => e.type === 'status' && e.id === 'x-next').map((e) => e.status)
-  // One input: the notice now, then 3 s later the next turn's lines and its own notice.
-  await data('x-next', 'OSC_DONE STAND_IN_NEXT_TURN')
-  assert.ok(await board.until(() => statuses().includes('done'), 3000), 'the turn-complete notice never broadcast Done')
-  const at = statuses().indexOf('done')
-  assert.ok(await board.until(() => statuses().slice(at + 1).includes('done'), 8000), 'the next turn\'s notice broadcast no Done')
-  assert.deepEqual(statuses().slice(at), ['done', 'working', 'done'])
-  await close('x-next', ws)
-})
+// One input each: the notice now, then the next turn's lines (3 s later, or 1 s later and on past
+// the 2 s grace) and its own notice, with no typing.
+for (const [name, id, turn] of [
+  ['a turn Codex starts by itself after its Done sets Working, and its notice sets and broadcasts Done again', 'x-next', 'STAND_IN_NEXT_TURN'],
+  ["a turn Codex starts by itself inside its Done's redraw grace sets Working once it outlasts the grace", 'x-early', 'STAND_IN_EARLY_TURN'],
+]) {
+  test(name, { timeout: 30000 }, async () => {
+    const ws = await board.open(id, { agent: 'codex' })
+    const statuses = () => seen.filter((e) => e.type === 'status' && e.id === id).map((e) => e.status)
+    await data(id, `OSC_DONE ${turn}`)
+    assert.ok(await board.until(() => statuses().includes('done'), 3000), 'the turn-complete notice never broadcast Done')
+    const at = statuses().indexOf('done')
+    assert.ok(await board.until(() => statuses().slice(at + 1).includes('done'), 8000), "the next turn's notice broadcast no Done")
+    assert.deepEqual(statuses().slice(at), ['done', 'working', 'done'])
+    await close(id, ws)
+  })
+}
 
 test('a split OSC 9 still counts and a progress report does not', { timeout: 30000 }, async () => {
   const split = await board.open('x-split', { agent: 'codex' })

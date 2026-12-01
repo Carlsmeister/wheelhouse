@@ -178,6 +178,10 @@ test("a lead's team tools answer only with its own secret", async () => {
   const tools = (await (await rpc(own, { id: 2, method: 'tools/list' })).json()).result.tools
   assert.deepEqual(tools.map((t) => t.name).sort(), ['create_helper', 'list_helpers', 'message_helper', 'wait_for_helpers'])
   assert.equal((await call(own, 'list_helpers')).content[0].text, 'No helpers yet.')
+  // an unknown method with the right secret gets a JSON-RPC method-not-found reply
+  const missing = await rpc(own, { id: 1, method: 'synthetic-missing-method' })
+  assert.equal(missing.status, 200)
+  assert.deepEqual(await missing.json(), { jsonrpc: '2.0', id: 1, error: { code: -32601, message: 'unknown method synthetic-missing-method' } })
   const batch = [{ jsonrpc: '2.0', ...INITIALIZE }, { jsonrpc: '2.0', id: 2, method: 'tools/list' }]
   const both = await board.api('POST', own, batch)
   assert.equal(both.status, 200)

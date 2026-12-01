@@ -45,7 +45,7 @@ Each effect has one meaning, so it can only appear where that meaning holds (iss
 - Control height 28 to 36. Lucide icons at stroke 1.6.
 - Selected in a segmented control is a neutral raised segment (`--seg-on`), not the accent.
 - Every control with no visible word has a `title`, which `Tips` shows as a tooltip. Say what pressing it does, not what it is called.
-- Console actions appear on hover or keyboard focus. Status is always visible, as a dot and a plain word, at every card width. Needs you also takes a solid amber ring, an amber-tinted head and a diamond dot. Below 470px the head gives way around the pill: the size and context chips and the lead badge hide, and "Auto-approve" shortens to "Auto", its title still saying what it means. What each status means and where it comes from: [docs/status.md](docs/status.md).
+- Console actions appear on hover or keyboard focus. Status is always visible, as a dot and a plain word, at every card width. Needs you also takes a solid amber ring, an amber-tinted head and a diamond dot. Below 470px the head gives way around the pill: the size and context chips, the lead badge and the agent switch's chevron hide, the pill drops its "prompt held" note (the pill's tooltip and screen-reader text still carry it), and "Auto-approve" shortens to "Auto", its title still saying what it means. What each status means and where it comes from: [docs/status.md](docs/status.md).
 - A small menu that belongs to a node (size, context) opens as a `Popover` on the page, never inside the node: it is not clipped and keeps its size at any zoom. Esc or a click away closes it.
 - A write box is never disabled. What cannot be delivered yet waits, says so, and can be taken back.
 

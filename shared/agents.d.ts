@@ -12,3 +12,4 @@ export type Agent = {
 export const AGENTS: Agent[]
 export const agentById: (id: string) => Agent | undefined
 export const exactStatus: (agent: Agent | undefined, status: string) => boolean
+export const firesWires: (agent: Agent | undefined) => boolean

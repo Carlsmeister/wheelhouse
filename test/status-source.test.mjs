@@ -1,7 +1,7 @@
 // Which console states an agent signals exactly, and which the board estimates from its output.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { agentById, exactStatus } from '../shared/agents.js'
+import { agentById, exactStatus, firesWires } from '../shared/agents.js'
 
 const STATUSES = ['idle', 'working', 'needs', 'done', 'paused', 'stopped']
 const exactOnes = (agent) => STATUSES.filter((status) => exactStatus(agent, status))
@@ -22,4 +22,11 @@ for (const id of ['gemini', 'shell']) {
 
 test('only paused and stopped are exact for an unknown agent', () => {
   assert.deepEqual(exactOnes(undefined), ['paused', 'stopped'])
+})
+
+// Wire firing for agents without hooks is #15's: a Codex Done must not hand work on by itself.
+test("a Claude console's Done fires its wires, a Codex console's does not", () => {
+  assert.equal(firesWires(agentById('claude')), true)
+  assert.equal(firesWires(agentById('codex')), false)
+  assert.equal(firesWires(undefined), false)
 })

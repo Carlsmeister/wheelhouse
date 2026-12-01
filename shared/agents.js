@@ -30,3 +30,7 @@ export const agentById = (id) => AGENTS.find((a) => a.id === id)
 // Whether the agent signals this state itself, or the board estimates it from output (docs/status.md).
 export const exactStatus = (agent, status) =>
   status === 'paused' || status === 'stopped' || !!agent?.hooks || (!!agent?.notify && (status === 'needs' || status === 'done'))
+
+// Whether a console's Done fires its automatic wires. Only hooked agents, as before Codex had a Done:
+// wire firing for the others is #15's.
+export const firesWires = (agent) => !!agent?.hooks

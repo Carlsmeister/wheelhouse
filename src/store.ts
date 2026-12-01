@@ -11,7 +11,7 @@ import {
   type Viewport,
 } from '@xyflow/react'
 import { api, connectEvents, type LiveSession, type Loop, type LinkMode, type DiagramJob, type DocJob, type Scan, type ServerEvent, type Status } from './api'
-import { agentById } from '../shared/agents.js'
+import { agentById, firesWires } from '../shared/agents.js'
 import { CONSOLE_SIZE, GROUP_HEAD, GROUP_PAD, freeSpot, gridLayout, sizeOf, wouldCycle } from './layout'
 import { BOARD_VERSION, isNewerBoard, migrate, type Board } from './boardfile'
 import type { TeamTemplate } from './teams'
@@ -247,7 +247,7 @@ function refuseShell(id: string) {
   return true
 }
 
-// A console just finished: every automatic wire leaving it hands its work on.
+// A console just finished: every automatic wire leaving it hands its work on (hooked agents only, see firesWires).
 // A reviewer's verdict decides the next round: approved ends it, fixes go back to the author, and after
 // `maxRounds` the loop stops and hands over to you.
 // ponytail: wire state is patched on the open workspace only; a review running on a tab you are not
@@ -255,7 +255,7 @@ function refuseShell(id: string) {
 function autoHandoff(id: string) {
   const s = useStore.getState()
   const hit = findConsole(s, id)
-  if (!hit) return
+  if (!hit || !firesWires(agentById(hit.node.data.agent))) return
   const name = (cid: string) => findConsole(useStore.getState(), cid)?.node.data.name ?? 'The agent'
   for (const e of hit.ws.edges) {
     if (e.type !== 'handoff') continue

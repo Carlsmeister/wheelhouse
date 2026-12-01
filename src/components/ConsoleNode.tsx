@@ -10,7 +10,7 @@ import { CONSOLE_SIZE, MIN_CONSOLE } from '../layout'
 import { focusesOnDoubleClick } from '../dblclick'
 import { ContextChip, ContextDetails, useContextReport } from './ContextPanel'
 import { parseSize, Popover, SizeMenu, sizeText, useClickAway } from './SizeMenu'
-import { AGENTS, agentById } from '../../shared/agents.js'
+import { AGENTS, agentById, exactStatus } from '../../shared/agents.js'
 import { AgentGlyph, AgentIcon } from './icons'
 import { initials } from './UsagePanel'
 import { currentTheme, useTheme, type Theme } from '../theme'
@@ -67,12 +67,17 @@ const terminalLook = (theme: Theme) => (theme === 'light' ? { theme: LIGHT, mini
 
 export type ConsoleStatus = 'idle' | 'working' | 'needs' | 'done' | 'paused' | 'stopped'
 
-export function StatusPill({ status, held }: { status: ConsoleStatus; held?: boolean }) {
+export function StatusPill({ status, held, estimated }: { status: ConsoleStatus; held?: boolean; estimated?: boolean }) {
   const label = { idle: 'Ready', working: 'Working', needs: 'Needs you', done: 'Done', paused: 'Paused', stopped: 'Stopped' }[status]
+  const title = [
+    held && 'An automatic prompt waits here until you answer the question.',
+    estimated && 'Estimated from its output: this agent gives no signal for this state.',
+  ].filter(Boolean)
   return (
-    <span className={`status-pill ${status}`} title={held ? 'An automatic prompt waits here until you answer the question.' : undefined}>
+    <span className={`status-pill ${status}`} title={title.join(' ') || undefined}>
       <span className="dot" />
-      {held ? `${label} · prompt held` : label}
+      {label}
+      {held && <span className="held"> · prompt held</span>}
     </span>
   )
 }
@@ -523,7 +528,7 @@ function ConsoleNodeImpl({ id, data, selected, width, height }: NodeProps<Node<C
               </button>
             </div>
           )}
-          <StatusPill status={status} held={!!live?.held} />
+          <StatusPill status={status} held={!!live?.held} estimated={!exactStatus(agentById(data.agent), status)} />
           <button className="icon-btn sm nodrag" title="Pass this agent's work to another one" onClick={() => setHandMenu((v) => !v)}>
             <Forward size={15} />
           </button>

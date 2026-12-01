@@ -219,7 +219,7 @@ Wheelhouse runs whichever of them are installed and on your `PATH`.
 | Resume, lead and helpers                         | yes                   | not yet                         |
 | A second account                                 | yes                   | Codex                           |
 
-For agents without hooks, Done is an estimate: the first 2.5 s of quiet after a prompt from Wheelhouse, or after a Return pressed on its own in their terminal with no question on screen, when text was typed or pasted there, or an earlier prompt recalled with Up or Down, since the last Return, Esc or Ctrl+C. Wheelhouse does not read the input line: a Return after Backspace erased the text still starts a turn, and a paste that carries its own Return without brackets starts none. A longer pause mid-turn ends it early, and a wire from that agent fires then. Esc or Ctrl+C typed in its terminal ends a turn without Done, and a plain shell never shows Done.
+For agents without hooks, Done is an estimate: the first 2.5 s of quiet after a prompt from Wheelhouse, or after a Return pressed on its own in their terminal with no question on screen, when text was typed or pasted there, or an earlier prompt recalled with Up or Down, since the last Return, Esc or Ctrl+C. Wheelhouse does not read the input line: a Return after Backspace erased the text still starts a turn, and a paste that carries its own Return without brackets starts none. A longer pause mid-turn ends it early, and a wire from that agent fires then. The real end of that turn then shows Idle and fires nothing, so the work is handed off part-way and not again. Esc or Ctrl+C typed in its terminal ends a turn without Done, and a plain shell never shows Done.
 
 ## Why Wheelhouse?
 

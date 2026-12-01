@@ -90,11 +90,16 @@ export function readCodexLimits({ shell, env, timeoutMs = 15_000 }) {
       const method = pending.get(msg.id)
       pending.delete(msg.id)
       if (msg.error) return finish(new Error(`codex app-server: ${method}: ${msg.error.message}`))
-      if (method === 'account/read') {
-        account = msg.result
-        if (account?.account?.type === 'chatgpt') send({ id: 3, method: 'account/rateLimits/read' })
-        else finish(null, codexLimits(account, null))
-      } else if (method === 'account/rateLimits/read') finish(null, codexLimits(account, msg.result))
+      // A malformed answer must fail this read, never escape the listener and take the server down.
+      try {
+        if (method === 'account/read') {
+          account = msg.result
+          if (account?.account?.type === 'chatgpt') send({ id: 3, method: 'account/rateLimits/read' })
+          else finish(null, codexLimits(account, null))
+        } else if (method === 'account/rateLimits/read') finish(null, codexLimits(account, msg.result))
+      } catch (e) {
+        finish(new Error(`codex app-server: ${method}: unexpected answer (${e.message})`))
+      }
     })
     send({ id: 1, method: 'initialize', params: { clientInfo: { name: 'wheelhouse', version: '1.0.0' } } })
     send({ method: 'initialized' })

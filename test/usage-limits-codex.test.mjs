@@ -20,6 +20,8 @@ const fs = require('fs')
 const path = require('path')
 const readline = require('readline')
 if (process.argv[2] !== 'app-server') process.exit(2)
+// As the real Codex, refuse a CODEX_HOME that does not exist.
+if (process.env.CODEX_HOME && !fs.existsSync(process.env.CODEX_HOME)) process.exit(1)
 const dir = process.env.CODEX_HOME || path.join(process.env.HOME, '.codex')
 let mode
 try { mode = JSON.parse(fs.readFileSync(path.join(dir, 'stand-in-codex.json'), 'utf8')) } catch { mode = { account: { account: null, requiresOpenaiAuth: true } } }
@@ -129,6 +131,15 @@ test('an app-server without the method fails at once, naming it', async () => {
   const { error } = await r.json()
   assert.match(error, /account\/rateLimits\/read/)
   assert.match(error, /method not found/)
+})
+
+test('a malformed answer fails the read, and the server keeps answering', async () => {
+  setup(codexDir, { account: fx('account-chatgpt'), rateLimits: { ...fx('rate-limits'), rateLimitsByLimitId: { spark: null } } })
+  assert.equal((await limits('agent=codex&fresh=1')).status, 502)
+  setup(codexDir, { account: null })
+  assert.equal((await limits('agent=codex&fresh=1')).status, 502)
+  setup(codexDir, { account: fx('account-chatgpt'), rateLimits: fx('rate-limits') })
+  assert.equal((await (await limits('agent=codex&fresh=1')).json()).limits.length, 2)
 })
 
 test('two reads at once share one app-server', async () => {

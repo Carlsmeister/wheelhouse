@@ -119,6 +119,9 @@ test('trust missing: 200 with reason trust and the probe folder, and nothing typ
   assert.ok(body.unavailable.detail.length > 0)
   await sleep(500)
   assert.equal(received(defaultDir), '', 'the probe typed into the trust dialog')
+  // Claude keeps the default account's trust state in one of these.
+  assert.equal(fs.existsSync(path.join(home, '.claude.json')), false, 'trust state written in HOME')
+  assert.equal(fs.existsSync(path.join(defaultDir, '.claude.json')), false, 'trust state written in the config folder')
 })
 
 test('signed out: 200 with reason signed-out and the probe folder for the setup console', async () => {
@@ -180,7 +183,7 @@ test('a profile reads its own config folder', async () => {
   assert.equal((await (await limits('agent=claude&profile=p1&fresh=1')).json()).unavailable.reason, 'trust')
 })
 
-test('a profile value that is no profile id is refused, not read as the default account', async () => {
+test('a profile value that is no profile id, or an agent with no limits source, is refused', async () => {
   assert.equal((await limits('agent=claude&profile=..%2Fx')).status, 400)
   assert.equal((await limits('agent=gemini')).status, 400)
 })

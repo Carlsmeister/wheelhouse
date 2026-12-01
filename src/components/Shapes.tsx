@@ -144,8 +144,8 @@ export function ShapeLayer() {
     start.current = null
     setBox(null)
     if (!s) return
-    const a = flow.screenToFlowPosition(s)
-    const b = flow.screenToFlowPosition({ x, y })
+    const a = flow.screenToFlowPosition(s, { snapToGrid: false })
+    const b = flow.screenToFlowPosition({ x, y }, { snapToGrid: false })
     const store = useStore.getState()
     const dragged = Math.hypot(b.x - a.x, b.y - a.y) > 8
     if (isLine(kind)) {

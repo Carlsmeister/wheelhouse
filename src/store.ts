@@ -739,7 +739,7 @@ export const useStore = create<S>((set, get) => {
     // Centre of the view, nudged to free space for a console-sized node.
     viewCenter: () => {
       const flow = get().flow
-      const c = flow ? flow.screenToFlowPosition({ x: innerWidth / 2, y: innerHeight / 2 - 40 }) : { x: 0, y: 0 }
+      const c = flow ? flow.screenToFlowPosition({ x: innerWidth / 2, y: innerHeight / 2 - 40 }, { snapToGrid: false }) : { x: 0, y: 0 }
       const { width, height } = CONSOLE_SIZE
       const spot = freeSpot(workspace(get())?.nodes ?? [], { x: c.x - width / 2, y: c.y - height / 2, width, height })
       return { x: spot.x + width / 2, y: spot.y + height / 2 }

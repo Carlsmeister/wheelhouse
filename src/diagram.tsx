@@ -32,7 +32,7 @@ export async function startDiagram(focus = '') {
 // (empty), then the arrows, then the words. Everything stays plain shapes, text and arrows to edit.
 export async function drawDiagram(d: DiagramLayout) {
   const s = useStore.getState()
-  const c = s.flow?.screenToFlowPosition({ x: innerWidth / 2, y: innerHeight / 2 }) ?? { x: 0, y: 0 }
+  const c = s.flow?.screenToFlowPosition({ x: innerWidth / 2, y: innerHeight / 2 }, { snapToGrid: false }) ?? { x: 0, y: 0 }
   const o = freeSpot(workspace(s)?.nodes ?? [], { x: c.x - d.width / 2, y: c.y - d.height / 2, width: d.width, height: d.height })
   const at = (b: { x: number; y: number }) => ({ x: o.x + b.x, y: o.y + b.y })
   const placed: string[] = []

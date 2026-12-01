@@ -185,7 +185,7 @@ function Board() {
   const place = (e: React.MouseEvent) => {
     const s = useStore.getState()
     if (s.connecting) s.set({ connecting: null }) // clicking away ends Connect
-    const pos = flow.screenToFlowPosition({ x: e.clientX, y: e.clientY })
+    const pos = flow.screenToFlowPosition({ x: e.clientX, y: e.clientY }, { snapToGrid: false })
     if (s.tool === 'spawn') s.addConsole(s.spawnAgent, pos)
     else if (s.tool === 'note')
       s.addNode(newSticky(pos))
@@ -205,7 +205,8 @@ function Board() {
     const at = 'clientX' in e ? e : e.changedTouches[0]
     if (!at || !dragged.every((n) => n.type === 'console')) return undefined
     const nodes = workspace(useStore.getState())!.nodes
-    const over = consoleUnder(nodes, new Set(dragged.map((n) => n.id)), flow.screenToFlowPosition({ x: at.clientX, y: at.clientY }), (n) => absolute(nodes, n))
+    // The raw pointer: a snapped one would pick the terminal under the grid point, not under the hand.
+    const over = consoleUnder(nodes, new Set(dragged.map((n) => n.id)), flow.screenToFlowPosition({ x: at.clientX, y: at.clientY }, { snapToGrid: false }), (n) => absolute(nodes, n))
     return over && dragged.every((n) => n.parentId === over.parentId) && over.parentId ? undefined : over // a sibling: that only reorders the group
   }
   const marked = useRef<string | null>(null)
@@ -273,7 +274,7 @@ function Board() {
       onDragOver={(e) => e.preventDefault()}
       onDrop={(e) => {
         e.preventDefault()
-        const at = flow.screenToFlowPosition({ x: e.clientX, y: e.clientY })
+        const at = flow.screenToFlowPosition({ x: e.clientX, y: e.clientY }, { snapToGrid: false })
         ;[...e.dataTransfer.files].forEach((f) => addImage(f, at))
       }}
     >
@@ -308,13 +309,13 @@ function Board() {
         onNodeDoubleClick={(e, n) => focusesOnDoubleClick(e.target as Element, flow.getZoom()) && useStore.getState().frame([n.id])}
         onPaneContextMenu={(e) => {
           e.preventDefault()
-          setMenu({ x: e.clientX, y: e.clientY, flow: flow.screenToFlowPosition({ x: e.clientX, y: e.clientY }) })
+          setMenu({ x: e.clientX, y: e.clientY, flow: flow.screenToFlowPosition({ x: e.clientX, y: e.clientY }, { snapToGrid: false }) })
         }}
         onNodeContextMenu={(e, node) => {
           // Inside a terminal the right click stays the terminal's (copy, paste).
           if ((e.target as HTMLElement).closest('.xterm, input, textarea')) return
           e.preventDefault()
-          setMenu({ x: e.clientX, y: e.clientY, flow: flow.screenToFlowPosition({ x: e.clientX, y: e.clientY }), node })
+          setMenu({ x: e.clientX, y: e.clientY, flow: flow.screenToFlowPosition({ x: e.clientX, y: e.clientY }, { snapToGrid: false }), node })
         }}
         minZoom={0.08}
         maxZoom={2.5}
@@ -713,7 +714,7 @@ function InkLayer() {
         const pts = stroke.current
         stroke.current = null
         if (pts && pts.length > 1) {
-          const f = pts.map((p) => flow.screenToFlowPosition(p))
+          const f = pts.map((p) => flow.screenToFlowPosition(p, { snapToGrid: false }))
           const pad = width / 2 + 2
           const x0 = Math.min(...f.map((p) => p.x)) - pad
           const y0 = Math.min(...f.map((p) => p.y)) - pad

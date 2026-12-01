@@ -1,9 +1,10 @@
 // Single catalog shared by server (command lines) and client (labels, colors).
 // `cmd` is the binary looked up on the user's login-shell PATH; '' means a plain shell.
 // `configEnv` names the variable that moves the CLI's sign-in folder: what lets two accounts run side by side.
+// `notify` marks a CLI the board asks to announce an approval request and a turn's end as OSC 9 notifications.
 export const AGENTS = [
   { id: 'claude', name: 'Claude', sub: 'Anthropic', cmd: 'claude', color: '#e8643c', hooks: true, resume: true, configEnv: 'CLAUDE_CONFIG_DIR', addDir: '--add-dir' },
-  { id: 'codex', name: 'Codex', sub: 'OpenAI', cmd: 'codex', color: '#6170f5', configEnv: 'CODEX_HOME' },
+  { id: 'codex', name: 'Codex', sub: 'OpenAI', cmd: 'codex', color: '#6170f5', notify: true, configEnv: 'CODEX_HOME' },
   { id: 'gemini', name: 'Gemini', sub: 'Google', cmd: 'gemini', color: '#4b8bf5' },
   { id: 'aider', name: 'Aider', sub: 'aider', cmd: 'aider', color: '#3fb862' },
   { id: 'cursor', name: 'Cursor', sub: 'cursor-agent', cmd: 'cursor-agent', color: '#d8d8d8' },
@@ -25,3 +26,11 @@ export const AGENTS = [
 ]
 
 export const agentById = (id) => AGENTS.find((a) => a.id === id)
+
+// Whether the agent signals this state itself, or the board estimates it from output (docs/status.md).
+export const exactStatus = (agent, status) =>
+  status === 'paused' || status === 'stopped' || !!agent?.hooks || (!!agent?.notify && (status === 'needs' || status === 'done'))
+
+// Whether a console's Done fires its automatic wires. Only hooked agents, as before Codex had a Done:
+// wire firing for the others is #15's.
+export const firesWires = (agent) => !!agent?.hooks

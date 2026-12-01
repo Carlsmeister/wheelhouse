@@ -531,7 +531,7 @@ button.pill:hover {
   background: rgb(var(--accent-rgb) / 0.12);
 }
 .status-pill.working .dot {
-  animation: pulse 1.1s ease-in-out infinite;
+  animation: pulse 2.6s ease-in-out infinite;
 }
 .status-pill.needs {
   color: var(--needs);
@@ -709,7 +709,7 @@ button.pill:hover {
   height: 7px;
   border-radius: 50%;
   background: var(--working);
-  animation: pulse 1.1s ease-in-out infinite;
+  animation: pulse 2.6s ease-in-out infinite;
 }
 .subagent .sa-check {
   flex: none;
@@ -6445,7 +6445,7 @@ body.desktop::before {
   color: var(--working);
 }
 .simple-status.working .dot {
-  animation: pulse 1.1s ease-in-out infinite;
+  animation: pulse 2.6s ease-in-out infinite;
 }
 .simple-status.needs {
   color: var(--needs);
@@ -6554,7 +6554,7 @@ body.desktop::before {
   margin: 0 3px;
   transform: translateY(-1px);
   background: var(--working);
-  animation: pulse 1.1s ease-in-out infinite;
+  animation: pulse 2.6s ease-in-out infinite;
 }
 .ask-card {
   position: absolute;
@@ -6953,10 +6953,37 @@ body.desktop::before {
     display: none;
   }
 }
+/* Status outranks the memory gauge, and the head tightens until the pill, the view switch and every button fit at 380 px.
+   Auto-approve is a safety signal: it shortens to "Auto" and the name gives way to it, down to nothing at 380 px. */
 @container (max-width: 470px) {
-  .console-head .status-pill,
-  .console-head .size-chip {
+  .console-head .size-chip,
+  .console-head .ctx-chip,
+  .console-head .agent-switch .lucide-chevron-down,
+  .console-head .badge.lead,
+  .console-head .badge .more,
+  .status-pill .held {
     display: none;
+  }
+  .console-head:has(.badge.yolo) .name {
+    min-width: 0;
+  }
+  .console-head {
+    gap: 3px;
+  }
+  .console-head .name {
+    flex: 0 1 auto;
+    min-width: 3em;
+  }
+  .console-head .status-pill,
+  .console-head .icon-btn,
+  .console-head .badge {
+    flex: none;
+  }
+  .console-head .status-pill {
+    padding: 0 6px;
+  }
+  .console-head .view-switch button {
+    padding: 0 4px;
   }
 }
 

@@ -1,5 +1,5 @@
-// Usage: the plan's limits as the CLI's own `/usage` screen shows them, and tokens per agent
-// from each agent's local session logs. Nothing leaves the machine.
+// Usage: plan limits as each CLI reports them (Claude's /usage screen, codex app-server), and tokens per
+// agent from each agent's local session logs. Wheelhouse calls no provider itself; the CLIs fetch their own limits.
 import { isMainThread, parentPort, Worker } from 'node:worker_threads'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -7,6 +7,7 @@ import readline from 'node:readline'
 import pty from 'node-pty'
 import headless from '@xterm/headless'
 import { parseAsk } from '../shared/prompts.js'
+import { readCodexLimits } from './codex-limits.mjs'
 
 const { Terminal } = headless
 const COLS = 110
@@ -223,7 +224,7 @@ export function createUsage({ dataDir, env, shell, claudeDirs, codexDirs, profil
     return running
   }
 
-  // ---------- plan limits from a hidden `claude` running /usage ----------
+  // ---------- plan limits: Claude's from a hidden `claude` running /usage, Codex's from codex app-server ----------
   // It starts in an empty folder of ours with no user or project settings, so none of the user's
   // hooks, plugins or MCP servers run, and no conversation is created (no prompt is sent).
   const limitsCache = new Map() // `${agent}:${profile}` -> { at, plan, limits, insights, unavailable }
@@ -287,14 +288,13 @@ export function createUsage({ dataDir, env, shell, claudeDirs, codexDirs, profil
     })
   }
   async function limits(agent, profile, fresh) {
-    if (agent === 'codex') throw new Error('codex limits are not wired yet')
     const key = `${agent}:${profile}`
     const hit = limitsCache.get(key)
     if (hit && !fresh && Date.now() - hit.at < 60_000) return hit
     if (!inflight.has(key))
       inflight.set(
         key,
-        readLimits(profile)
+        (agent === 'codex' ? readCodexLimits({ shell, env: { ...env, ...profileEnv('codex', profile) } }) : readLimits(profile))
           .then((data) => {
             const entry = { at: Date.now(), plan: null, insights: [], unavailable: null, ...data }
             // An unavailable read drops older figures: they no longer answer for this account.

@@ -1,0 +1,76 @@
+{
+  "ordinaryUsageAllowed": false,
+  "rateLimits": {
+    "limitId": "codex",
+    "limitName": null,
+    "normalModelSlug": null,
+    "primary": {
+      "usedPercent": 37,
+      "windowDurationMins": 300,
+      "resetsAt": 1767225600
+    },
+    "secondary": {
+      "usedPercent": 24,
+      "windowDurationMins": 10080,
+      "resetsAt": 1767744000
+    },
+    "credits": {
+      "hasCredits": false,
+      "unlimited": false,
+      "balance": "x"
+    },
+    "individualLimit": null,
+    "spendControlReached": false,
+    "planType": "plus",
+    "rateLimitReachedType": "x"
+  },
+  "rateLimitsByLimitId": {
+    "codex": {
+      "limitId": "codex",
+      "limitName": null,
+      "normalModelSlug": null,
+      "primary": {
+        "usedPercent": 37,
+        "windowDurationMins": 300,
+        "resetsAt": 1767225600
+      },
+      "secondary": {
+        "usedPercent": 24,
+        "windowDurationMins": 10080,
+        "resetsAt": 1767744000
+      },
+      "credits": {
+        "hasCredits": false,
+        "unlimited": false,
+        "balance": "x"
+      },
+      "individualLimit": null,
+      "spendControlReached": false,
+      "planType": "plus",
+      "rateLimitReachedType": "x"
+    }
+  },
+  "rateLimitResetCredits": {
+    "availableCount": 0,
+    "credits": []
+  },
+  "accountId": null,
+  "rateLimitUpsell": {
+    "banner_type": "x",
+    "title": "x",
+    "description": "x",
+    "ctas": [
+      {
+        "action": "x",
+        "label": "x"
+      },
+      {
+        "action": "x",
+        "label": "x"
+      }
+    ],
+    "reset_at": 0,
+    "referral": null,
+    "request_url": null
+  }
+}

@@ -1,5 +1,5 @@
 // A test-owned stand-in for the hook-less `gemini` agent: a console the server treats as an agent,
-// which records every byte it receives and shows a question on request.
+// which records every byte it receives, shows a question on request, and prints a failure line on request.
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -28,6 +28,8 @@ if (fs.existsSync('ask-at-start')) menu()
 process.stdin.on('data', (chunk) => {
   fs.appendFileSync(log, chunk)
   const text = chunk.toString()
+  if (text.includes('STAND_IN_REPLY')) for (const ms of [1000, 2000, 3000]) setTimeout(() => out('BUILD FAILED\\r\\n'), ms)
+  if (text.includes('STAND_IN_LATE')) setTimeout(() => out('BUILD FAILED\\r\\n'), 6000)
   if (showing && text.includes('\\r')) {
     if (!sticky) { out('\\x1b[2J\\x1b[HANSWERED\\r\\n'); showing = false }
   } else if (text.includes('SHOW_STICKY_MENU')) { menu(); sticky = true }

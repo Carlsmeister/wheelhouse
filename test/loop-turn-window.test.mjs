@@ -1,0 +1,144 @@
+// Proves when an output loop's window over its own turn opens and closes: from the fire until the
+// console settles after the loop's prompt went in, and for a hooked agent only once its own turn ended.
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+
+const flush = () => new Promise((r) => setImmediate(r))
+
+// One output loop on console `c1`; `prompts` holds the resolver of every prompt sent.
+const turnFixture = async (t, { hooks = false, status = 'idle', submits = 0, refuse = false } = {}) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wheelhouse-loop-window-'))
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  fs.writeFileSync(path.join(dir, 'loops.json'), '[]')
+  const previousData = process.env.WHEELHOUSE_DATA
+  let createLoops
+  try {
+    process.env.WHEELHOUSE_DATA = dir
+    ;({ createLoops } = await import(`../server/loops.mjs?fixture=${encodeURIComponent(dir)}`))
+  } finally {
+    if (previousData === undefined) delete process.env.WHEELHOUSE_DATA
+    else process.env.WHEELHOUSE_DATA = previousData
+  }
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000_000 })
+  const consoleOf = (fields = {}) => ({ id: 'c1', agent: { cmd: 'x', hooks }, status, submits, cwd: '/w', lastInputAt: 0, paused: false, ...fields })
+  const sessions = new Map([['c1', consoleOf()]])
+  const prompts = []
+  let calls = 0
+  const sendPrompt = () => {
+    calls++
+    if (refuse) throw new Error('refused')
+    let resolve
+    const sent = new Promise((r) => { resolve = r })
+    prompts.push({ resolve })
+    return sent
+  }
+  const manager = createLoops({ sessions, sendPrompt, broadcast: () => {}, run: async () => ({ code: 1, stdout: '' }) })
+  const loop = manager.add({ instruction: 'Fix the build.', trigger: { type: 'output', pattern: 'BUILD FAILED' }, target: { ids: ['c1'] } })
+  const s = () => sessions.get('c1')
+  return {
+    manager,
+    prompts,
+    sessions,
+    consoleOf,
+    calls: () => calls,
+    s,
+    fire: async () => { manager.runNow(loop.id); await flush() },
+    resolve: async (i, ok) => { prompts[i].resolve(ok); await flush() },
+    setStatus: (st) => { s().status = st; manager.onStatus(s(), st) }, // as the server's setStatus does
+    output: async () => { manager.onOutput(s(), 'BUILD FAILED\r\n'); await flush() },
+    tick: async (ms) => { t.mock.timers.tick(ms); await flush() },
+  }
+}
+
+test("a hook-less console's own-turn output is ignored until it settles", async (t) => {
+  const f = await turnFixture(t)
+  await f.fire()
+  f.setStatus('working')
+  await f.resolve(0, true)
+  await f.tick(3_000)
+  await f.output()
+  await f.tick(11_000)
+  assert.equal(f.prompts.length, 1)
+  f.setStatus('idle')
+  await f.output()
+  await f.tick(11_000)
+  assert.equal(f.prompts.length, 2)
+})
+
+test("a hooked console keeps its loop quiet until the loop's own queued turn has ended", async (t) => {
+  const f = await turnFixture(t, { hooks: true, status: 'working', submits: 1 })
+  await f.fire()
+  await f.resolve(0, true)
+  f.setStatus('done') // the turn that was running before the loop's prompt
+  await f.tick(3_000)
+  await f.output()
+  await f.tick(11_000)
+  assert.equal(f.prompts.length, 1)
+  f.s().submits = 2
+  f.setStatus('working')
+  f.setStatus('done')
+  await f.output()
+  await f.tick(11_000)
+  assert.equal(f.prompts.length, 2)
+})
+
+test('a hooked turn that ends before its prompt settles still closes the window', async (t) => {
+  const f = await turnFixture(t, { hooks: true })
+  await f.fire()
+  f.s().submits = 1
+  f.setStatus('working')
+  f.setStatus('done')
+  await f.resolve(0, true)
+  await f.tick(3_000)
+  await f.output()
+  await f.tick(11_000)
+  assert.equal(f.prompts.length, 2)
+})
+
+test('a withdrawn prompt leaves the console listened to', async (t) => {
+  const f = await turnFixture(t)
+  await f.fire()
+  await f.resolve(0, false)
+  await f.tick(3_000)
+  await f.output()
+  await f.tick(11_000)
+  assert.equal(f.prompts.length, 2)
+})
+
+test('a prompt the console refuses opens no window', async (t) => {
+  const f = await turnFixture(t, { refuse: true })
+  await f.fire()
+  await f.tick(3_000)
+  await f.output()
+  await f.tick(11_000)
+  assert.equal(f.calls(), 2)
+})
+
+test('a settle before the prompt goes in leaves the window open', async (t) => {
+  const f = await turnFixture(t)
+  await f.fire()
+  f.setStatus('working')
+  f.setStatus('idle') // a settle while the prompt is still held
+  f.setStatus('working')
+  await f.resolve(0, true)
+  await f.tick(3_000)
+  await f.output()
+  await f.tick(11_000)
+  assert.equal(f.prompts.length, 1)
+})
+
+test('a console restarted under the same id is not ignored by the old window', async (t) => {
+  const f = await turnFixture(t)
+  await f.fire()
+  f.setStatus('working')
+  await f.resolve(0, true)
+  f.manager.onExit(f.s())
+  f.sessions.set('c1', f.consoleOf())
+  await f.tick(3_000)
+  await f.output()
+  await f.tick(11_000)
+  assert.equal(f.prompts.length, 2)
+})

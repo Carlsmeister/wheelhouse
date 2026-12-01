@@ -10,7 +10,6 @@ const FILE = path.join(process.env.WHEELHOUSE_DATA || path.join(os.homedir(), '.
 const SHELL = process.env.SHELL || '/bin/zsh'
 const COOLDOWN_MS = 10_000
 export const TYPING_MS = 5_000 // no automatic prompt types into a console the user touched this recently
-const ECHO_MS = 2_000 // output right after a fire is the echo of our own instruction
 const MAX_TIMER = 2 ** 31 - 1 // setTimeout/setInterval treat anything larger as 1ms
 
 const shq = (v) => `'${String(v).replace(/'/g, `'\\''`)}'`
@@ -35,7 +34,7 @@ export function validate(input) {
     } catch {
       throw new Error('pattern is not a valid regular expression')
     }
-    // The console echoes the instruction back: a pattern it matches would re-fire forever.
+    // The instruction can reappear in the console's output after its own turn (the agent quoting it, a redraw): a pattern it matches would re-fire the loop.
     if (re.test(instruction)) throw new Error('pattern matches the instruction itself, so the loop would trigger itself')
     trigger = { type: 'output', pattern }
   } else throw new Error('trigger must be schedule, idle or output')
@@ -76,10 +75,11 @@ export function createLoops({ sessions, sendPrompt, broadcast, run }) {
   const pending = new Set() // a prompt sent and not yet settled: it may be held behind a question
   const deferred = new Map() // trigger that landed in the cooldown or while the user was typing
   const pauses = new WeakMap() // loop -> times the user turned it off: a prompt sent before a pause is dropped
+  const windows = new Map() // `${loopId}:${sessionId}` -> { mark, sent }: from a fire until the console settles after its prompt went in
 
   const keyOf = (loop, s) => `${loop.id}:${s.id}`
   const forget = (match) => {
-    for (const m of [lastFire, tails, deferred]) {
+    for (const m of [lastFire, tails, deferred, windows]) {
       for (const k of m.keys()) {
         if (!match(k)) continue
         if (m === deferred) clearTimeout(m.get(k))
@@ -108,6 +108,11 @@ export function createLoops({ sessions, sendPrompt, broadcast, run }) {
   const targetsOf = (loop) => [...sessions.values()].filter((s) => targets(loop, s))
   const hiddenTargets = (loop) => [...sessions.values()].some((s) => mine(loop, s) && !targets(loop, s))
   const settled = (s) => s.status === 'idle' || s.status === 'done'
+  // Claude counts each prompt it takes (s.submits): a settle before any prompt was taken since the fire ends an earlier turn.
+  const endTurn = (key, s) => {
+    const w = windows.get(key)
+    if (w?.sent && settled(s) && (!s.agent?.hooks || (s.submits || 0) > w.mark)) windows.delete(key)
+  }
 
   async function goalMet(loop, sample) {
     const goal = loop.stop?.goal
@@ -162,6 +167,14 @@ export function createLoops({ sessions, sendPrompt, broadcast, run }) {
         const sent = sendPrompt(s, loop.instruction, wanted) // added to pending after: a refused prompt throws first
         pending.add(key)
         sent.finally(() => pending.delete(key))
+        const w = { mark: s.submits || 0, sent: false }
+        windows.set(key, w)
+        sent.then((ok) => {
+          if (windows.get(key) !== w) return
+          if (!ok) return windows.delete(key)
+          w.sent = true
+          endTurn(key, s)
+        })
       }
       loop.runs = (loop.runs || 0) + 1
       loop.lastRunAt = Date.now()
@@ -298,6 +311,7 @@ export function createLoops({ sessions, sendPrompt, broadcast, run }) {
 
   function onStatus(s, status) {
     if (!settled(s)) return
+    for (const loop of loops.values()) endTurn(keyOf(loop, s), s)
     // A hooked agent goes done -> idle when the user types into it: that is not the agent finishing.
     if (s.agent?.hooks && status === 'idle' && Date.now() - (s.lastInputAt || 0) < 1000) return
     for (const loop of loops.values()) {
@@ -311,7 +325,7 @@ export function createLoops({ sessions, sendPrompt, broadcast, run }) {
     for (const loop of loops.values()) {
       if (!loop.active || loop.trigger?.type !== 'output' || !targets(loop, s)) continue
       const key = keyOf(loop, s)
-      if (Date.now() - (lastFire.get(key) || 0) < ECHO_MS) continue
+      if (windows.has(key)) continue
       const tail = ((tails.get(key) || '') + data).slice(-4000)
       tails.set(key, tail)
       let re

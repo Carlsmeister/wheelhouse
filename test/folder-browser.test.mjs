@@ -24,7 +24,7 @@ let browser
 
 before(async () => {
   const built = await stat(path.join(root, 'dist/index.html')).catch(() => null)
-  for (const source of ['src/store.ts', 'src/api.ts', 'src/App.tsx', 'src/components/Home.tsx'])
+  for (const source of ['src/store.ts', 'src/api.ts', 'src/App.tsx', 'src/components/Home.tsx', 'src/components/ContextPanel.tsx'])
     if (!built || built.mtimeMs < (await stat(path.join(root, source))).mtimeMs) throw new Error('run npm run build first')
   browser = await chromium.launch({ headless: true })
 })

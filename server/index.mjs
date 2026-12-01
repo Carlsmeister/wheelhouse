@@ -307,7 +307,7 @@ function spawnSession({ id, agentId, cwd, cols, rows, sessionId, resume, yolo, l
   // A profile's first run finds an empty folder, and the CLI asks to sign in right there in the console.
   const account = profile && agent.configEnv ? { [agent.configEnv]: path.join(PROFILES_DIR, profile) } : {}
   for (const d of Object.values(account)) fs.mkdirSync(d, { recursive: true })
-  // Only a Claude console takes MCP tools; its secret lives in memory and dies with the session.
+  // Only a Claude console is made a lead; its secret lives in memory and dies with the session.
   const leadSecret = lead && agent.id === 'claude' ? randomBytes(32).toString('hex') : null
   // Agents run through a login+interactive shell so they see the same PATH as iTerm.
   const args = agent.cmd ? ['-lic', `exec ${commandFor(agent, { id, sessionId, resume, yolo, leadSecret, dirs })}`] : ['-l']

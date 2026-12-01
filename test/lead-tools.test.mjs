@@ -141,6 +141,8 @@ test('team tools refuse every console that is not a lead', async () => {
   await openConsole('x-lead', 'codex', { lead: true })
   const S = await secretOf('l-a')
   await argv('c-plain') // both CLIs have started
+  const running = (await board.sessions()).map((s) => s.id)
+  for (const id of ['s-lead', 'c-plain', 'x-lead']) assert.ok(running.includes(id), `${id} is running`)
 
   for (const id of ['s-lead', 'c-plain', 'x-lead', 'nobody']) {
     for (const path of [`/mcp/${id}`, `/mcp/${id}/${S}`]) {

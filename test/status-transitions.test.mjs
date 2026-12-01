@@ -1,6 +1,7 @@
 // Proves Needs you stands while its question waits: later output, the idle timer, tool hooks and the
 // idle notice leave it, and only an answer, the board's Stop or a new prompt moves the console on.
-// Codex's OSC 9 notifications set Needs you and Done, which its later output leaves alone.
+// Codex's OSC 9 notifications set Needs you, which its later output leaves alone, and Done, which only
+// its end-of-turn redraw leaves alone.
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -221,6 +222,18 @@ test("Codex's turn-complete notice sets Done that redraws keep until the person 
   await key('x-done', ws, 'a')
   assert.ok(await reaches('x-done', 'idle', 5000), 'typing never set Ready')
   await close('x-done', ws)
+})
+
+test('a turn Codex starts by itself after its Done sets Working, and its notice sets and broadcasts Done again', { timeout: 30000 }, async () => {
+  const ws = await board.open('x-next', { agent: 'codex' })
+  const statuses = () => seen.filter((e) => e.type === 'status' && e.id === 'x-next').map((e) => e.status)
+  // One input: the notice now, then 3 s later the next turn's lines and its own notice.
+  await data('x-next', 'OSC_DONE STAND_IN_NEXT_TURN')
+  assert.ok(await board.until(() => statuses().includes('done'), 3000), 'the turn-complete notice never broadcast Done')
+  const at = statuses().indexOf('done')
+  assert.ok(await board.until(() => statuses().slice(at + 1).includes('done'), 8000), 'the next turn\'s notice broadcast no Done')
+  assert.deepEqual(statuses().slice(at), ['done', 'working', 'done'])
+  await close('x-next', ws)
 })
 
 test('a split OSC 9 still counts and a progress report does not', { timeout: 30000 }, async () => {

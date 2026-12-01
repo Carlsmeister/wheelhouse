@@ -28,8 +28,11 @@ How each one looks, Needs you's ring, head and dot included: [DESIGN.md](../DESI
 | **Plain shell** | estimated: 2.5 s without output | estimated: output | not supported | not supported |
 
 - **Paused and Stopped are exact for every agent**: the board pauses and stops the process itself.
-- **Codex's Done holds through output.** Codex redraws after its turn ends, so Done stays until
-  you press a key in its console (Ready) or a prompt goes in (Working).
+- **Codex's Done holds through its redraw only.** Codex redraws as its turn ends, so output in the
+  2 s after the turn-complete notice leaves Done standing. Output after that is a turn Codex
+  started by itself, such as a message queued during the last one: it sets Working, and that
+  turn's notice sets Done again. A key pressed in its console moves Done to Ready, a prompt to
+  Working.
 - **Codex's notices are unverified.** The board asks Codex for them per session with `-c` flags
   (`tui.notifications`, `tui.notification_method="osc9"`, `tui.notification_condition="always"`). The byte sequences the board reads
   are modelled from strings in the Codex binary, never captured from a real Codex run. If the

@@ -48,6 +48,7 @@ const FLUSH_MS = 8 // output is sent in small batches: one message per chunk wou
 const HIGH_WATER = 512 * 1024
 const LOW_WATER = 128 * 1024
 const STALL_MS = 5000 // a page that stops answering must not freeze the agent for ever
+const DONE_REDRAW_MS = 2000 // how long a hook-less agent's notified Done ignores output: its end-of-turn redraw
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 // A first start takes the board over from vibeboard, if there is one.
@@ -366,10 +367,11 @@ function spawnSession({ id, agentId, cwd, cols, rows, sessionId, resume, yolo, l
     if (Date.now() < s.quietUntil) return
     loops.onOutput(s, d)
     // Agents without hooks: status from output activity. A question stays `needs` while it is redrawn,
-    // and until it is answered, even once a repaint hides its menu. A notified Done stands until the
-    // person types or a prompt goes in: a CLI redraws after its turn ends.
+    // and until it is answered, even once a repaint hides its menu. A notified Done holds only through
+    // the redraw a CLI draws as its turn ends; output after that is a turn it started by itself.
     if (!agent.hooks) {
-      if (!s.ask && !questionWaits(s) && s.status !== 'done') setStatus(s, 'working')
+      const redraw = s.status === 'done' && Date.now() - s.statusAt < DONE_REDRAW_MS
+      if (!s.ask && !questionWaits(s) && !redraw) setStatus(s, 'working')
       clearTimeout(s.idleTimer)
       const settle = () => {
         if (s.ask || questionWaits(s)) s.idleTimer = setTimeout(settle, 2500)
@@ -508,7 +510,7 @@ function sendPrompt(s, raw, wanted = () => true) {
     await sleep(120)
     if (sessions.get(s.id) !== s || asking(s) || (await questionOnScreen(s))) return false
     writeTo(s, '\r')
-    // A hook-less Done would otherwise stand through the turn this prompt starts. Claude's
+    // A hook-less Done would otherwise take this turn's first output for its redraw. Claude's
     // UserPromptSubmit sets Working, and a slash command it runs locally leaves it as it was.
     if (!s.agent.hooks && s.status === 'done') setStatus(s, 'working')
     await sleep(150)

@@ -36,6 +36,11 @@ process.stdin.on('data', (chunk) => {
   if (text.includes('STAND_IN_LATE')) setTimeout(() => out('BUILD FAILED\\r\\n'), 6000)
   // Output after a notice without typing after it: 'OSC_DONE STAND_IN_BURST' is one input, the notice then the lines.
   if (text.includes('STAND_IN_BURST')) for (let i = 1; i <= 20; i++) setTimeout(() => out('line ' + i + '\\r\\n'), i * 50)
+  // A turn Codex starts by itself 3 s after 'OSC_DONE STAND_IN_NEXT_TURN', with no typing: its lines, then its notice.
+  if (text.includes('STAND_IN_NEXT_TURN')) {
+    for (let i = 1; i <= 20; i++) setTimeout(() => out('next ' + i + '\\r\\n'), 3000 + i * 50)
+    setTimeout(() => out('\\x1b]9;Created next.txt\\x07'), 4500)
+  }
   // Ctrl-C drops the menu back to the prompt, as Gemini and Codex do.
   if (showing && text === '\\x03') { out('\\x1b[2J\\x1b[Hprompt>\\r\\n'); showing = false }
   else if (showing && text.includes('\\r')) {

@@ -1,5 +1,5 @@
 // A lead console's own team. A Claude console started as a lead gets these tools over MCP
-// (JSON-RPC at /mcp/<lead id>): it creates helper consoles that appear on the user's board next
+// (JSON-RPC at /mcp/<lead id>/<its secret>): it creates helper consoles that appear on the user's board next
 // to it, gives them work and collects their answers. Helpers get no tools of their own, so a team
 // never multiplies by itself.
 import { randomUUID } from 'node:crypto'

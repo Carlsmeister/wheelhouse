@@ -23,6 +23,9 @@ Browser tests fail explicitly when Chromium is missing.
   `test/server.test.mjs`). `test/state-save-page.test.mjs` and `test/newer-board.test.mjs` load
   the built page and fail while `dist/index.html` is missing or older than `src/store.ts`,
   `src/api.ts`, `src/App.tsx` or `src/boardfile.ts`: rebuild after editing them.
+  `test/folder-browser.test.mjs` loads it too, and fails while `dist/index.html` is missing or
+  older than `src/store.ts`, `src/api.ts`, `src/App.tsx`, `src/components/Home.tsx` or
+  `src/components/ContextPanel.tsx`.
 - **Install and build with `NODE_ENV` unset.** Under `NODE_ENV=production`, `npm ci` leaves
   out the dev dependencies, among them `typescript` and `vite`, which `npm run build` needs.
   The tests delete `NODE_ENV` from every server they start; with it set,

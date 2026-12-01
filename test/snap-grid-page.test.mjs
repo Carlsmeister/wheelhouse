@@ -39,16 +39,20 @@ after(async () => {
 })
 
 // A page of the board in its own window, with every /api/state request and response it makes, once a window has rendered.
+// Each response names the index of its request in `requests` (`sent`): responses can arrive out of order.
 async function openPage(context, base) {
   const page = await context.newPage()
   const requests = []
   const responses = []
+  const sentAt = new WeakMap()
   const isState = (url) => new URL(url).pathname === '/api/state'
   page.on('request', (request) => {
-    if (isState(request.url())) requests.push({ method: request.method(), body: request.postData() })
+    if (!isState(request.url())) return
+    sentAt.set(request, requests.length)
+    requests.push({ method: request.method(), body: request.postData() })
   })
   page.on('response', (response) => {
-    if (isState(response.url())) responses.push({ method: response.request().method(), status: response.status() })
+    if (isState(response.url())) responses.push({ method: response.request().method(), status: response.status(), sent: sentAt.get(response.request()) })
   })
   await page.goto(base)
   await page.locator('.react-flow__node').first().waitFor()
@@ -95,7 +99,7 @@ async function openBoard(saved) {
 // answered 200, and 800 ms passed with every PUT answered. A drag can save midway; this waits for the last.
 async function afterSave(b, act) {
   const puts = (list) => list.filter((r) => r.method === 'PUT')
-  const earlier = puts(b.responses).length
+  const earlier = b.requests.length // a save already in flight when act starts does not count
   await act()
   let sent = -1
   let quietSince = Date.now()
@@ -104,7 +108,7 @@ async function afterSave(b, act) {
     if (puts(b.requests).length !== sent || answered.length < puts(b.requests).length) {
       sent = puts(b.requests).length
       quietSince = Date.now()
-    } else if (answered.slice(earlier).some((r) => r.status === 200) && Date.now() - quietSince >= 800) {
+    } else if (answered.some((r) => r.status === 200 && r.sent >= earlier) && Date.now() - quietSince >= 800) {
       return JSON.parse(readFileSync(b.file, 'utf8'))
     }
   }

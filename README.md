@@ -127,7 +127,7 @@ every member runs your default agent, and its role travels with each hand-off it
 
 - **Run many agents at once**, each in a real terminal, with your own `PATH` and sign-ins.
 - **Orchestrate them.** Wires pass work from one agent to the next:
-  - *when done*: the first one's work goes on when it finishes;
+  - *when done*: the first one's work goes on when it finishes (for agents without hooks, an estimate; see below);
   - *every reply*: each reply is forwarded;
   - *only if*: the work goes on only if a pattern appears;
   - *review*: the second one checks until it says APPROVED;
@@ -209,15 +209,17 @@ Claude Code · Codex · Gemini CLI · Aider · Cursor CLI · Qwen Code · OpenCo
 Copilot CLI · Droid · Crush · Kimi CLI · Auggie · Cline · Kilo Code · Codebuff · Continue, and a plain shell.
 Wheelhouse runs whichever of them are installed and on your `PATH`.
 
-|                                                  | **Claude Code**       | **Other agents**     |
-| ------------------------------------------------ | --------------------- | -------------------- |
-| Real terminal, groups, wires, loops, command bar | yes                   | yes                  |
-| Buttons for the questions it asks                | yes                   | when it draws a menu |
-| Working / Needs you / Done                       | exact, from its hooks | from its output      |
-| Conversation in the simple view, context gauge   | yes                   | not yet              |
-| Connected folders                                | yes (`--add-dir`)     | tell it the path     |
-| Resume, lead and helpers                         | yes                   | not yet              |
-| A second account                                 | yes                   | Codex                |
+|                                                  | **Claude Code**       | **Other agents**                |
+| ------------------------------------------------ | --------------------- | ------------------------------- |
+| Real terminal, groups, wires, loops, command bar | yes                   | yes                             |
+| Buttons for the questions it asks                | yes                   | when it draws a menu            |
+| Working / Needs you / Done                       | exact, from its hooks | from its output; Done estimated |
+| Conversation in the simple view, context gauge   | yes                   | not yet                         |
+| Connected folders                                | yes (`--add-dir`)     | tell it the path                |
+| Resume, lead and helpers                         | yes                   | not yet                         |
+| A second account                                 | yes                   | Codex                           |
+
+For agents without hooks, Done is an estimate: the first 2.5 s of quiet after a prompt from Wheelhouse, or after a Return typed in their terminal that answers no question on screen. A longer pause mid-turn ends it early, and a wire from that agent fires then. Esc typed in its terminal ends a turn without Done, and a plain shell never shows Done.
 
 ## Why Wheelhouse?
 

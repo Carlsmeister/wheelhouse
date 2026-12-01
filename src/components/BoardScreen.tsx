@@ -149,6 +149,14 @@ export function BoardScreen() {
   )
 }
 
+// The dot grid, and the step a dragged window snaps to when its workspace asks for it (wheelhouse#68).
+const GRID = 34
+const DOT = 1.3
+const SNAP: [number, number] = [GRID, GRID]
+// <Background> centres each dot at k·gap − gap/2 − offset + size/2 in board units: this offset puts the dots on
+// multiples of the gap, where snapGrid lands a dragged window's top-left corner.
+const DOTS_ON_GRID = DOT / 2 - GRID / 2
+
 function Board() {
   const ws = useStore(workspace)!
   const tool = useStore((s) => s.tool)
@@ -300,6 +308,8 @@ function Board() {
         onPaneClick={place}
         onNodeDrag={onDrag}
         onNodeDragStop={onDragStop}
+        snapToGrid={ws.snapToGrid === true}
+        snapGrid={SNAP}
         onSelectionStart={leaveTyping}
         onNodeClick={(e, n) => {
           const s = useStore.getState()
@@ -332,7 +342,7 @@ function Board() {
         className={tool !== 'select' ? 'placing' : ''}
         proOptions={{ hideAttribution: true }}
       >
-        <Background variant={BackgroundVariant.Dots} gap={34} size={1.3} color="var(--grid)" />
+        <Background variant={BackgroundVariant.Dots} gap={GRID} size={DOT} offset={DOTS_ON_GRID} color="var(--grid)" />
       </ReactFlow>
       {menu && <ContextMenu at={menu} onClose={() => setMenu(null)} />}
       {!ws.nodes.length && <EmptyBoard />}

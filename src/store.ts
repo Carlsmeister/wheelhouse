@@ -62,7 +62,8 @@ export type ShapeData = { kind: ShapeKind; stroke: string; fill: string; strokeW
 export type InkData = { paths: string[]; color: string; width?: number }
 
 export type Memory = { id: string; title: string; kind: string; text: string; enabled: boolean; scanned?: boolean }
-export type Workspace = { id: string; name: string; nodes: Node[]; edges: Edge[]; viewport?: Viewport }
+// snapToGrid: dragged windows land on the dot grid (wheelhouse#68); only true turns it on, so a board saved before it drags freely.
+export type Workspace = { id: string; name: string; nodes: Node[]; edges: Edge[]; viewport?: Viewport; snapToGrid?: boolean }
 // `folders`: folders outside the project connected to it (a second brain): agents and Studios reach them.
 export type Project = { path: string; name: string; workspaces: Workspace[]; activeWs: string; memories: Memory[]; folders?: string[]; openedAt: number }
 export type Preset = { id: string; name: string; agents: string[]; label?: string }

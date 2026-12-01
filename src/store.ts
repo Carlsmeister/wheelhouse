@@ -62,7 +62,8 @@ export type ShapeData = { kind: ShapeKind; stroke: string; fill: string; strokeW
 export type InkData = { paths: string[]; color: string; width?: number }
 
 export type Memory = { id: string; title: string; kind: string; text: string; enabled: boolean; scanned?: boolean }
-export type Workspace = { id: string; name: string; nodes: Node[]; edges: Edge[]; viewport?: Viewport }
+// snapToGrid: dragged windows land on the dot grid (wheelhouse#68); only true turns it on, so a board saved before it drags freely.
+export type Workspace = { id: string; name: string; nodes: Node[]; edges: Edge[]; viewport?: Viewport; snapToGrid?: boolean }
 // `folders`: folders outside the project connected to it (a second brain): agents and Studios reach them.
 export type Project = { path: string; name: string; workspaces: Workspace[]; activeWs: string; memories: Memory[]; folders?: string[]; openedAt: number }
 export type Preset = { id: string; name: string; agents: string[]; label?: string }
@@ -147,6 +148,7 @@ type S = {
   onNodesChange: (changes: NodeChange[]) => void
   onEdgesChange: (changes: EdgeChange[]) => void
   setViewport: (vp: Viewport) => void
+  setSnapToGrid: (on: boolean) => void
   addNode: (node: Node) => void
   reveal: (id: string) => void
   duplicateNode: (id: string) => void
@@ -594,6 +596,7 @@ export const useStore = create<S>((set, get) => {
     onNodesChange: (changes) => updateWs((w) => ({ ...w, nodes: applyNodeChanges(changes, w.nodes) })),
     onEdgesChange: (changes) => updateWs((w) => ({ ...w, edges: applyEdgeChanges(changes, w.edges) })),
     setViewport: (viewport) => updateWs((w) => ({ ...w, viewport })),
+    setSnapToGrid: (on) => updateWs((w) => ({ ...w, snapToGrid: on })),
     addNode: (node) => updateWs((w) => ({ ...w, nodes: [...w.nodes.map((n) => ({ ...n, selected: false })), { ...node, selected: true }] })),
     // Auto-placement may land off screen: pan (same zoom) so the new node is in view.
     reveal: (id) =>
@@ -739,7 +742,7 @@ export const useStore = create<S>((set, get) => {
     // Centre of the view, nudged to free space for a console-sized node.
     viewCenter: () => {
       const flow = get().flow
-      const c = flow ? flow.screenToFlowPosition({ x: innerWidth / 2, y: innerHeight / 2 - 40 }) : { x: 0, y: 0 }
+      const c = flow ? flow.screenToFlowPosition({ x: innerWidth / 2, y: innerHeight / 2 - 40 }, { snapToGrid: false }) : { x: 0, y: 0 }
       const { width, height } = CONSOLE_SIZE
       const spot = freeSpot(workspace(get())?.nodes ?? [], { x: c.x - width / 2, y: c.y - height / 2, width, height })
       return { x: spot.x + width / 2, y: spot.y + height / 2 }

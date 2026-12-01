@@ -173,6 +173,65 @@ test('a Return typed in the terminal starts a turn that ends done', async () => 
   await close(id, ws)
 })
 
+// A Return that sends nothing typed is no prompt: what it prints settles to idle.
+test('a lone Return at a hook-less done with nothing typed ends idle, not done again', async () => {
+  const id = 'hd-empty-return'
+  const ws = await board.open(id)
+  await prompt(id, 'Say hi.')
+  assert.ok(await board.until(async () => (await statusOf(id)) === 'done', 8000), `never done: ${statuses(id)}`)
+  const doneAt = statuses(id).length
+  key(ws, '\r')
+  assert.ok(
+    await board.until(async () => statuses(id).slice(doneAt).includes('working') && (await statusOf(id)) === 'idle', 8000),
+    `the Return's output never settled to idle: ${statuses(id)}`,
+  )
+  assert.ok(!statuses(id).slice(doneAt).includes('done'), `an empty Return reached done: ${statuses(id)}`)
+  await close(id, ws)
+})
+
+test('a lone Return after text cleared with Esc ends idle, not done', async () => {
+  const id = 'hd-esc-return'
+  const ws = await board.open(id)
+  key(ws, 'abc')
+  key(ws, '\x1b')
+  key(ws, '\r')
+  assert.ok(
+    await board.until(async () => statuses(id).includes('working') && (await statusOf(id)) === 'idle', 8000),
+    `the Return's output never settled to idle: ${statuses(id)}`,
+  )
+  assert.ok(!statuses(id).includes('done'), `a Return after Esc reached done: ${statuses(id)}`)
+  await close(id, ws)
+})
+
+test('a lone Return after a prompt sent text typed in the terminal ends idle, not done again', async () => {
+  const id = 'hd-prompt-typed'
+  const ws = await board.open(id)
+  key(ws, 'abc')
+  await prompt(id, 'Say hi.')
+  assert.ok(await board.until(async () => (await statusOf(id)) === 'done', 8000), `never done: ${statuses(id)}`)
+  const doneAt = statuses(id).length
+  key(ws, '\r')
+  assert.ok(
+    await board.until(async () => statuses(id).slice(doneAt).includes('working') && (await statusOf(id)) === 'idle', 8000),
+    `the Return's output never settled to idle: ${statuses(id)}`,
+  )
+  assert.ok(!statuses(id).slice(doneAt).includes('done'), `an empty Return reached done: ${statuses(id)}`)
+  await close(id, ws)
+})
+
+test('a lone Return after a paste that ends in Return ends idle, not done', async () => {
+  const id = 'hd-paste-return'
+  const ws = await board.open(id)
+  key(ws, 'abc\r')
+  key(ws, '\r')
+  assert.ok(
+    await board.until(async () => statuses(id).includes('working') && (await statusOf(id)) === 'idle', 8000),
+    `the Return's output never settled to idle: ${statuses(id)}`,
+  )
+  assert.ok(!statuses(id).includes('done'), `a Return after a paste reached done: ${statuses(id)}`)
+  await close(id, ws)
+})
+
 test('a Return that answers a question shown at start ends idle, not done', async () => {
   const id = 'hd-start-ask'
   const cwd = path.join(board.home, 'asks-at-start')

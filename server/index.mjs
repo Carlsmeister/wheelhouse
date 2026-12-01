@@ -322,7 +322,7 @@ function spawnSession({ id, agentId, cwd, cols, rows, sessionId, resume, yolo, l
   })
   const screen = new headless.Terminal({ cols: cols || 100, rows: rows || 30, scrollback: 0, allowProposedApi: true })
   // A lead's helpers skip permissions only when the lead does and the board asked for it too.
-  const s = { id, agent, cwd: dir, yolo: !!yolo, lead: !!leadSecret, leadSecret, helpersYolo: !!(leadSecret && yolo && helpersYolo), profile, pty: p, screen, ask: null, activity: null, outbox: '', flushTimer: null, unacked: new Map(), paused_output: false, stallTimer: null, buf: '', status: 'idle', statusAt: Date.now(), clients: new Set(), paused: false, idleTimer: null, quietUntil: 0, lastInputAt: 0, lastOutputAt: 0, subagents: new Map(), turn: false }
+  const s = { id, agent, cwd: dir, yolo: !!yolo, lead: !!leadSecret, leadSecret, helpersYolo: !!(leadSecret && yolo && helpersYolo), profile, pty: p, screen, ask: null, activity: null, outbox: '', flushTimer: null, unacked: new Map(), paused_output: false, stallTimer: null, buf: '', status: 'idle', statusAt: Date.now(), clients: new Set(), paused: false, idleTimer: null, quietUntil: 0, lastInputAt: 0, lastOutputAt: 0, subagents: new Map(), turn: false, typed: false }
   p.onData((d) => {
     s.buf = s.buf.length + d.length > MAX_BUF ? (s.buf + d).slice(-MAX_BUF) : s.buf + d
     s.lastOutputAt = Date.now()
@@ -485,6 +485,7 @@ function sendPrompt(s, raw, wanted = () => true) {
     if (sessions.get(s.id) !== s || asking(s) || (await questionOnScreen(s))) return false
     writeTo(s, '\r')
     if (!s.agent.hooks) s.turn = true
+    s.typed = false // its Return sends what was typed in the terminal too
     await sleep(150)
     if (!s.agent.hooks || busy || text.includes('\n')) return true // a pasted block shows as "[Pasted text]", not as itself
     await sleep(SUBMIT_WAIT_MS)
@@ -1367,9 +1368,13 @@ function attachPty(ws, q) {
     } else if (m.t === 'i' && typeof m.d === 'string') {
       s.pty.write(m.d)
       s.lastInputAt = Date.now()
-      // A Return that answers a question continues the turn it belongs to, not a new one; Esc or Ctrl+C interrupts it.
-      if (m.d === '\r' && !s.ask && s.agent.cmd && !s.agent.hooks) s.turn = true
-      if (m.d === '\x1b' || m.d === '\x03') s.turn = false
+      // A Return starts a turn only when it sends text typed since the last Return, and not as an answer to a
+      // question, which continues the turn it belongs to. Esc or Ctrl+C interrupts a turn and clears the typed text.
+      if (m.d === '\r') {
+        if (s.typed && !s.ask && s.agent.cmd && !s.agent.hooks) s.turn = true
+        s.typed = false
+      } else if (m.d === '\x1b' || m.d === '\x03') s.turn = s.typed = false
+      else s.typed = !m.d.includes('\r') // a paste carrying Return sends what it typed, and starts no turn
       if (s.status === 'done') setStatus(s, 'idle')
       // Claude fires no hook when its question is answered or escaped in the terminal; its hooks set the next status.
       // Only a lone Return or Esc counts: a paste that carries Return answers nothing.

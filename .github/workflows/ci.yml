@@ -28,3 +28,6 @@ jobs:
       # test/server.test.mjs skips without it.
       - run: npm run build
       - run: npm test
+      # Packages the Mac app, so a bump of electron or electron-builder cannot pass unpackaged.
+      # afterPack signs it ad hoc and verifies the signature (build/adhoc-sign.cjs).
+      - run: npx electron-builder --mac --arm64 --dir --publish never

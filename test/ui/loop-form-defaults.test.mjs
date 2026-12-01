@@ -44,3 +44,26 @@ test('loop form defaults the run limit on for new loops and keeps a saved loop\'
   })
   assert.deepEqual(result.failures, [])
 })
+
+// The server retires a loop at whichever stop condition comes first, so both
+// summaries must name every active one, not just the goal.
+test('loop summaries name every active stop condition', async () => {
+  const result = await runUI(async (page) => {
+    const failures = []
+    const check = (ok, message) => { if (!ok) failures.push(message) }
+    const mount = async (loops) => { await page.evaluate((l) => window.probe.resetLoops(l), loops); await page.locator('.loops-modal').waitFor() }
+    try {
+      await mount([])
+      await page.getByRole('button', { name: 'Start from scratch' }).click()
+      await page.getByPlaceholder('e.g. All tests pass and the README documents the new flag').fill('All tests pass')
+      const form = await page.locator('.loop-foot .summary').innerText()
+      check(form.includes('until Claude judges the goal met') && form.includes('for 10 runs'), `form summary names goal and 10 runs, got ${JSON.stringify(form)}`)
+
+      await mount([{ id: 'l1', name: 'Saved', instruction: 'go', trigger: { type: 'idle' }, stop: { goal: { type: 'judge', text: 'done' }, runs: 10 }, runs: 0, startedAt: 0, active: true }])
+      const row = await page.locator('.loop-row .what').first().innerText()
+      check(row.includes('until Claude calls it met') && row.includes('for 10 runs'), `row summary names goal and 10 runs, got ${JSON.stringify(row)}`)
+    } catch (error) { failures.push(String(error)) }
+    return { failures }
+  })
+  assert.deepEqual(result.failures, [])
+})

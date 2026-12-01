@@ -135,7 +135,8 @@ export function useNow() {
 const describe = (l: Loop) => {
   const when = l.trigger.type === 'schedule' ? `Every ${minutesLabel(Math.round(l.trigger.everyMs / 60000))}` : l.trigger.type === 'idle' ? 'When an agent goes idle' : `When output contains “${l.trigger.pattern}”`
   const who = l.target?.ids ? `${l.target.ids.length} console${l.target.ids.length === 1 ? '' : 's'}` : 'All consoles'
-  const until = l.stop.goal ? (l.stop.goal.type === 'judge' ? 'until Claude calls it met' : `until \`${l.stop.goal.command}\` passes`) : l.stop.runs ? `for ${l.stop.runs} runs` : l.stop.timeMs ? `for ${Math.round(l.stop.timeMs / 3600000)} h` : null
+  // The server stops at whichever condition comes first, so name them all.
+  const until = [l.stop.goal && (l.stop.goal.type === 'judge' ? 'until Claude calls it met' : `until \`${l.stop.goal.command}\` passes`), l.stop.runs && `for ${l.stop.runs} runs`, l.stop.timeMs && `for ${Math.round(l.stop.timeMs / 3600000)} h`].filter(Boolean).join(' or ')
   return [when, who, until, l.background !== false ? 'background' : 'this tab only'].filter(Boolean).join(' · ')
 }
 
@@ -249,7 +250,8 @@ function LoopForm({ initial, template, onDone }: { initial?: Loop; template?: Te
   const targetCount = pick ? picked.length : all.length
   const when = trigger === 'schedule' ? `Every ${minutesLabel(minutes)}` : trigger === 'idle' ? 'Whenever a targeted agent goes idle' : `Whenever a console prints “${pattern || '…'}”`
   const who = pick ? `${picked.length} picked console${picked.length === 1 ? '' : 's'}` : 'every console on the board'
-  const until = goalOn && goal.trim() ? (goalType === 'judge' ? ', until Claude judges the goal met' : `, until \`${goal.trim()}\` passes`) : runsOn ? `, for ${runs} runs` : timeOn ? `, for ${hours} h` : ''
+  const stops = [goalOn && goal.trim() && (goalType === 'judge' ? 'until Claude judges the goal met' : `until \`${goal.trim()}\` passes`), runsOn && `for ${runs} runs`, timeOn && `for ${hours} h`].filter(Boolean)
+  const until = stops.length ? `, ${stops.join(' or ')}` : ''
   const rate =
     trigger === 'schedule'
       ? `≈ ${((60 / minutes) * Math.max(1, targetCount)).toFixed(1)} prompts/h across ${Math.max(1, targetCount)} console${targetCount === 1 ? '' : 's'}`

@@ -171,3 +171,30 @@ test("a prompt taken ahead of the loop's own does not end the loop's window", as
   await f.tick(11_000)
   assert.equal(runsOfB(), 2)
 })
+
+test("a hooked console's window closes a grace after a settle with no prompt submit", async (t) => {
+  const f = await turnFixture(t, { hooks: true, status: 'working', submits: 1 })
+  await f.fire()
+  await f.resolve(0, true)
+  f.setStatus('done') // Claude took the prompt into the running turn, so no prompt submit follows
+  await f.tick(11_000)
+  await f.output()
+  assert.equal(f.prompts.length, 2)
+})
+
+test('a prompt submit within the grace keeps the window open until the next settle', async (t) => {
+  const f = await turnFixture(t, { hooks: true, status: 'working', submits: 1 })
+  await f.fire()
+  await f.resolve(0, true)
+  f.setStatus('done')
+  await f.tick(2_000)
+  f.s().submits = 2
+  f.setStatus('working') // the loop's queued prompt starts its own turn
+  await f.tick(9_000)
+  await f.output()
+  await f.tick(11_000)
+  assert.equal(f.prompts.length, 1)
+  f.setStatus('done')
+  await f.output()
+  assert.equal(f.prompts.length, 2)
+})

@@ -9,6 +9,7 @@ import { writeDurable } from './durable.mjs'
 const FILE = path.join(process.env.WHEELHOUSE_DATA || path.join(os.homedir(), '.wheelhouse'), 'loops.json')
 const SHELL = process.env.SHELL || '/bin/zsh'
 const COOLDOWN_MS = 10_000
+const GRACE_MS = 5_000 // a hooked console's turn window outlives a settle with no prompt submit by this long
 export const TYPING_MS = 5_000 // no automatic prompt types into a console the user touched this recently
 const MAX_TIMER = 2 ** 31 - 1 // setTimeout/setInterval treat anything larger as 1ms
 
@@ -75,7 +76,7 @@ export function createLoops({ sessions, sendPrompt, broadcast, run }) {
   const pending = new Set() // a prompt sent and not yet settled: it may be held behind a question
   const deferred = new Map() // trigger that landed in the cooldown or while the user was typing
   const pauses = new WeakMap() // loop -> times the user turned it off: a prompt sent before a pause is dropped
-  const windows = new Map() // `${loopId}:${sessionId}` -> { mark, sent }: from a fire until the console settles after its prompt went in
+  const windows = new Map() // `${loopId}:${sessionId}` -> { mark, sent, grace }: from a fire until the console settles after its prompt went in
 
   const keyOf = (loop, s) => `${loop.id}:${s.id}`
   const forget = (match) => {
@@ -83,6 +84,7 @@ export function createLoops({ sessions, sendPrompt, broadcast, run }) {
       for (const k of m.keys()) {
         if (!match(k)) continue
         if (m === deferred) clearTimeout(m.get(k))
+        if (m === windows) clearTimeout(m.get(k).grace)
         m.delete(k)
       }
     }
@@ -108,10 +110,17 @@ export function createLoops({ sessions, sendPrompt, broadcast, run }) {
   const targetsOf = (loop) => [...sessions.values()].filter((s) => targets(loop, s))
   const hiddenTargets = (loop) => [...sessions.values()].some((s) => mine(loop, s) && !targets(loop, s))
   const settled = (s) => s.status === 'idle' || s.status === 'done'
+  const close = (key) => {
+    clearTimeout(windows.get(key)?.grace)
+    windows.delete(key)
+  }
   // Claude counts each prompt it takes (s.submits): a settle before any prompt was taken since the fire ends an earlier turn.
   const endTurn = (key, s) => {
     const w = windows.get(key)
-    if (w?.sent && settled(s) && (!s.agent?.hooks || (s.submits || 0) > w.mark)) windows.delete(key)
+    if (!w?.sent || !settled(s)) return
+    if (!s.agent?.hooks || (s.submits || 0) > w.mark) return close(key)
+    // Claude can take the prompt with no submit (absorbed mid-turn, Esc on the queue, a local slash command).
+    w.grace ??= setTimeout(() => windows.get(key) === w && (s.submits || 0) <= w.mark && close(key), GRACE_MS)
   }
 
   async function goalMet(loop, sample) {
@@ -174,10 +183,11 @@ export function createLoops({ sessions, sendPrompt, broadcast, run }) {
         const sent = sendPrompt(s, loop.instruction, wantedHere) // added to pending after: a refused prompt throws first
         pending.add(key)
         sent.finally(() => pending.delete(key))
+        close(key) // a window this fire replaces takes its grace timer with it
         windows.set(key, w)
         sent.then((ok) => {
           if (windows.get(key) !== w) return
-          if (!ok) return windows.delete(key)
+          if (!ok) return close(key)
           w.sent = true
           endTurn(key, s)
         })

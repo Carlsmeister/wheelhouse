@@ -104,9 +104,11 @@ test("a board at this build's version loads, and closing the page saves it", asy
   try {
     // Home shows only once the store is ready, and the newer-board message only before it.
     await b.page.locator('#root h1').filter({ hasText: 'One board for your agents.' }).waitFor({ timeout: 15000 })
+    // A load alone saves nothing, so an edit leaves the pending save the close must send.
+    await b.page.getByRole('button', { name: /^Switch to/ }).click()
     assert.ok((await readFile(b.file)).equals(b.bytes), 'the 400 ms save ran before the close: the close path went untested')
     const closed = b.page.waitForEvent('close')
-    await b.page.close({ runBeforeUnload: true }) // pagehide sends the load's pending save, unless the 400 ms timer already did
+    await b.page.close({ runBeforeUnload: true }) // leaving sends the edit's pending save, unless the 400 ms timer already did
     await closed
     await pause(1000)
     assert.equal((await readFile(b.file)).equals(b.bytes), false, 'no save reached state.json')

@@ -142,7 +142,8 @@ test('supported originless JSON calls and other methods retain behavior', async 
   assert.deepEqual(await request('POST', '/api/visible', '{"ids":[]}', 'application/json').then(r => [r.status, r.body]), [200, { ok: true }])
   const state = { syntheticNote: 'kept' }
   assert.equal((await request('PUT', '/api/state', JSON.stringify(state))).status, 200)
-  assert.deepEqual((await request('GET', '/api/state')).body, state)
+  const { revision: _, ...saved } = (await request('GET', '/api/state')).body
+  assert.deepEqual(saved, state)
   assert.deepEqual(await request('DELETE', '/api/pty/nonexistent').then(r => [r.status, r.body]), [404, { error: 'no such console' }])
   const mcp = await request('POST', '/mcp/nonexistent', '{"jsonrpc":"2.0","id":1,"method":"synthetic-missing-method"}', 'application/json')
   assert.equal(mcp.status, 200)

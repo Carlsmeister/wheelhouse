@@ -28,7 +28,7 @@ async function call<T>(method: string, url: string, body?: unknown): Promise<T> 
       .json()
       .then((b: { error?: string }) => b.error)
       .catch(() => undefined)
-    throw new Error(detail || `${method} ${url} → ${res.status}`)
+    throw Object.assign(new Error(detail || `${method} ${url} → ${res.status}`), { status: res.status })
   }
   return res.json() as Promise<T>
 }
@@ -100,7 +100,7 @@ export type Loop = {
 
 export const api = {
   getState: () => call<Record<string, unknown>>('GET', '/api/state'),
-  putState: (s: unknown) => call('PUT', '/api/state', s),
+  putState: (s: unknown) => call<{ ok: true; revision: number }>('PUT', '/api/state', s),
   agents: (refresh = false) => call<string[]>('GET', `/api/agents${refresh ? '?refresh=1' : ''}`),
   conversation: (id: string) => call<{ items: ConversationItem[] }>('GET', `/api/pty/${id}/conversation`),
   context: (id: string) => call<{ report: ContextReport | null }>('GET', `/api/pty/${id}/context`),

@@ -148,11 +148,15 @@ test('serves the built app and refuses path traversal', { skip: !fs.existsSync(p
 })
 
 test('state round-trips and garbage is refused', async () => {
+  const saved = async () => {
+    const { revision: _, ...b } = await (await api('GET', '/api/state')).json()
+    return b
+  }
   assert.equal((await api('PUT', '/api/state', { projects: [], active: null })).status, 200)
-  assert.deepEqual(await (await api('GET', '/api/state')).json(), { projects: [], active: null })
+  assert.deepEqual(await saved(), { projects: [], active: null })
   const bad = await api('PUT', '/api/state', '{not json')
   assert.equal(bad.status, 500)
-  assert.deepEqual(await (await api('GET', '/api/state')).json(), { projects: [], active: null })
+  assert.deepEqual(await saved(), { projects: [], active: null })
 })
 
 test('shell console runs commands and hooks drive status', async () => {

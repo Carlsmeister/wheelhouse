@@ -6,6 +6,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import WebSocket from 'ws'
 import { startBoard } from './helpers/stand-in-agent.mjs'
+import { AGENTS } from '../shared/agents.js'
 
 const ORIGIN = 'http://localhost:5173'
 const CLAUDE = `#!/bin/sh
@@ -224,5 +225,28 @@ test('a lead creates a helper that runs an agent CLI, gives it work and gets its
   for (const path of [`/mcp/${claudeHelper.id}`, `/mcp/${claudeHelper.id}/${S}`]) assert.equal((await rpc(path, INITIALIZE)).status, 403, path)
 
   for (const id of [helper.id, claudeHelper.id, 'l-y']) await closeConsole(id)
+  await feed.close()
+})
+
+test('helpers are offered and accept only agent CLIs', async () => {
+  await openConsole('l-h', 'claude', { lead: true })
+  const P = await teamPath('l-h')
+  const feed = await events()
+
+  const tools = (await (await rpc(P, { id: 2, method: 'tools/list' })).json()).result.tools
+  const offered = tools.find((t) => t.name === 'create_helper').inputSchema.properties.agent.enum
+  assert.deepEqual(offered, AGENTS.filter((a) => a.cmd).map((a) => a.id))
+  assert.ok(!offered.includes('shell'))
+
+  const mark = feed.seen.length
+  const running = (await board.sessions()).length
+  const refused = await call(P, 'create_helper', { name: 'Sh', task: 'echo hi', agent: 'shell' })
+  assert.equal(refused.isError, true)
+  assert.match(refused.content[0].text, /unknown agent shell/)
+  await sleep(500)
+  assert.deepEqual(feed.seen.slice(mark).filter((e) => ['helper', 'spawn'].includes(e.type)), [])
+  assert.equal((await board.sessions()).length, running)
+
+  await closeConsole('l-h')
   await feed.close()
 })

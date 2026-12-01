@@ -516,7 +516,8 @@ const helpers = createHelpers({
   broadcast,
   lastWords,
   hasWindow: () => [...eventClients].some((c) => c.readyState === 1),
-  agentIds: AGENTS.map((a) => a.id),
+  // A helper is always an agent CLI, never a plain shell.
+  agentIds: AGENTS.filter((a) => a.cmd).map((a) => a.id),
 })
 
 // ---------- helpers ----------

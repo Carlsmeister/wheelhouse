@@ -148,6 +148,7 @@ type S = {
   onNodesChange: (changes: NodeChange[]) => void
   onEdgesChange: (changes: EdgeChange[]) => void
   setViewport: (vp: Viewport) => void
+  setSnapToGrid: (on: boolean) => void
   addNode: (node: Node) => void
   reveal: (id: string) => void
   duplicateNode: (id: string) => void
@@ -595,6 +596,7 @@ export const useStore = create<S>((set, get) => {
     onNodesChange: (changes) => updateWs((w) => ({ ...w, nodes: applyNodeChanges(changes, w.nodes) })),
     onEdgesChange: (changes) => updateWs((w) => ({ ...w, edges: applyEdgeChanges(changes, w.edges) })),
     setViewport: (viewport) => updateWs((w) => ({ ...w, viewport })),
+    setSnapToGrid: (on) => updateWs((w) => ({ ...w, snapToGrid: on })),
     addNode: (node) => updateWs((w) => ({ ...w, nodes: [...w.nodes.map((n) => ({ ...n, selected: false })), { ...node, selected: true }] })),
     // Auto-placement may land off screen: pan (same zoom) so the new node is in view.
     reveal: (id) =>

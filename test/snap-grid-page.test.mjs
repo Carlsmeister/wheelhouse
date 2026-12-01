@@ -257,3 +257,72 @@ test('with snapping on dragging a member past its neighbour reorders the group',
     assert.deepEqual([m1.parentId, m1.position, m2.position], ['g1', { x: 244, y: 68 }, { x: 24, y: 68 }])
   } finally { await b.close() }
 })
+
+// The snap toggle in the zoom pill, and a workspace tab by its name (its accessible name ends with a console count).
+const toggle = (page) => page.locator('.pill.zoom').getByRole('button', { name: 'Snap to grid' })
+const tab = (page, name) => page.getByRole('button', { name: new RegExp(`^${name}`) })
+
+test('the snap toggle sits in the zoom pill, is labelled, starts off and turns on from the keyboard', async () => {
+  const b = await openBoard(board([ws('w1', [shape('s1', 103, 57)])]))
+  try {
+    assert.equal(await toggle(b.page).getAttribute('aria-pressed'), 'false')
+    await b.page.getByTitle('Zoom in').focus()
+    await b.page.keyboard.press('Tab')
+    assert.equal(await toggle(b.page).evaluate((el) => el === document.activeElement), true)
+    const saved = await afterSave(b, () => b.page.keyboard.press('Enter')) // Space is the board's push-to-talk on every button
+    assert.equal(await toggle(b.page).getAttribute('aria-pressed'), 'true')
+    assert.equal(saved.projects[0].workspaces[0].snapToGrid, true)
+  } finally { await b.close() }
+})
+
+test('turning snapping on and off moves no window', async () => {
+  const b = await openBoard(board([ws('w1', [shape('s1', 103, 57), shape('s2', 301, 89)])]))
+  try {
+    const boxes = () => Promise.all(['s1', 's2'].map((id) => b.page.locator(`.react-flow__node[data-id="${id}"]`).boundingBox()))
+    const before = await boxes()
+    for (const on of [true, false]) {
+      const saved = await afterSave(b, () => toggle(b.page).click())
+      assert.equal(saved.projects[0].workspaces[0].snapToGrid, on)
+      assert.deepEqual([nodeOf(saved, 'w1', 's1').position, nodeOf(saved, 'w1', 's2').position], [{ x: 103, y: 57 }, { x: 301, y: 89 }])
+      const now = await boxes()
+      for (const [i, box] of now.entries())
+        for (const key of ['x', 'y', 'width', 'height']) assert.ok(Math.abs(box[key] - before[i][key]) < 0.01, JSON.stringify({ before, now }))
+    }
+  } finally { await b.close() }
+})
+
+test('a board saved without the choice opens with snapping off in every workspace', async () => {
+  const b = await openBoard(board([ws('w1', [shape('s1', 103, 57)]), ws('w2', [shape('s1', 103, 57)], { snapToGrid: 'yes' })])) // 'yes' is not true
+  try {
+    await pause(1000) // past the 400 ms save delay
+    // whatever opening saved, it wrote no choice:
+    for (const put of b.requests.filter((r) => r.method === 'PUT'))
+      assert.deepEqual(JSON.parse(put.body).projects[0].workspaces.map((w) => w.snapToGrid), [undefined, 'yes'])
+    assert.equal(await toggle(b.page).getAttribute('aria-pressed'), 'false')
+    await tab(b.page, 'Second').click()
+    assert.equal(await toggle(b.page).getAttribute('aria-pressed'), 'false')
+    const saved = await afterSave(b, () => drag(b.page, 's1', 137, 71))
+    const s1 = nodeOf(saved, 'w2', 's1')
+    assert.ok(Math.abs(s1.position.x - 240) < 0.5 && Math.abs(s1.position.y - 128) < 0.5, JSON.stringify(s1.position)) // free: 'yes' is not on
+  } finally { await b.close() }
+})
+
+test('the choice is saved per workspace and follows workspace switches and a restart', async () => {
+  const b = await openBoard(board([ws('w1', [shape('s1', 103, 57)]), ws('w2', [shape('s1', 103, 57)])]))
+  try {
+    const on = await afterSave(b, () => toggle(b.page).click())
+    assert.equal(on.projects[0].workspaces[0].snapToGrid, true)
+    assert.notEqual(on.projects[0].workspaces[1].snapToGrid, true)
+    await tab(b.page, 'Second').click()
+    assert.equal(await toggle(b.page).getAttribute('aria-pressed'), 'false')
+    const dragged = await afterSave(b, () => drag(b.page, 's1', 137, 71))
+    const s1 = nodeOf(dragged, 'w2', 's1')
+    assert.ok(Math.abs(s1.position.x - 240) < 0.5 && Math.abs(s1.position.y - 128) < 0.5, JSON.stringify(s1.position))
+    await afterSave(b, () => tab(b.page, 'Main').click())
+    assert.equal(await toggle(b.page).getAttribute('aria-pressed'), 'true')
+    await b.restart() // a new server reads the saved file, and its page loads it through migrate()
+    assert.equal(await toggle(b.page).getAttribute('aria-pressed'), 'true')
+    await tab(b.page, 'Second').click()
+    assert.equal(await toggle(b.page).getAttribute('aria-pressed'), 'false')
+  } finally { await b.close() }
+})

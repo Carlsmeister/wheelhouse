@@ -37,6 +37,7 @@ import {
   Pipette,
   ChevronRight,
   LayoutGrid,
+  Grid3x3,
 } from 'lucide-react'
 import { api } from '../api'
 import { addImage, addOrchestrator, insertCard, nid } from '../board'
@@ -645,6 +646,7 @@ function TodoMenu({ onClose }: { onClose: () => void }) {
 function Zoom() {
   const { zoom } = useViewport()
   const flow = useReactFlow()
+  const snap = useStore((s) => workspace(s)?.snapToGrid === true)
   // The percentage the field opened with; null while it is closed.
   const [opened, setOpened] = useState<number | null>(null)
   const shown = Math.round(zoom * 100)
@@ -692,6 +694,9 @@ function Zoom() {
       )}
       <button className="icon-btn sm" title="Zoom in" onClick={() => flow.zoomIn({ duration: 200 })}>
         <Plus size={14} />
+      </button>
+      <button className="icon-btn sm" aria-pressed={snap} aria-label="Snap to grid" title="Snap to grid" onClick={() => useStore.getState().setSnapToGrid(!snap)}>
+        <Grid3x3 size={14} />
       </button>
     </div>
   )

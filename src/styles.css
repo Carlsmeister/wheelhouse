@@ -2602,6 +2602,11 @@ button.link:hover {
   text-align: center;
   font-size: 12.5px;
 }
+/* The snap toggle's on state: the tint .git-pill .n uses, never a glow (DESIGN.md). */
+.zoom .icon-btn[aria-pressed='true'] {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
 .zoom input.level {
   width: 42px;
   padding: 0;

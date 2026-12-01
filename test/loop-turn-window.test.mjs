@@ -1,5 +1,6 @@
 // Proves when an output loop's window over its own turn opens and closes: from the fire until the
-// console settles after the loop's prompt went in, and for a hooked agent only once its own turn ended.
+// console settles after the loop's prompt went in; for a hooked agent once its own turn ended, or a grace
+// after a settle with no prompt submit.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -75,12 +76,14 @@ test("a hooked console keeps its loop quiet until the loop's own queued turn has
   await f.fire()
   await f.resolve(0, true)
   f.setStatus('done') // the turn that was running before the loop's prompt
-  await f.tick(3_000)
+  await f.tick(1_000)
+  f.s().submits = 2
+  f.setStatus('working') // Claude takes the queued prompt right after that Stop
+  await f.tick(2_000)
   await f.output()
   await f.tick(11_000)
+  await f.output() // past the grace and the cooldown, still inside the loop's own turn
   assert.equal(f.prompts.length, 1)
-  f.s().submits = 2
-  f.setStatus('working')
   f.setStatus('done')
   await f.output()
   await f.tick(11_000)

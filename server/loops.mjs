@@ -76,7 +76,7 @@ export function createLoops({ sessions, sendPrompt, broadcast, run }) {
   const pending = new Set() // a prompt sent and not yet settled: it may be held behind a question
   const deferred = new Map() // trigger that landed in the cooldown or while the user was typing
   const pauses = new WeakMap() // loop -> times the user turned it off: a prompt sent before a pause is dropped
-  const windows = new Map() // `${loopId}:${sessionId}` -> { mark, sent, grace }: from a fire until the console settles after its prompt went in
+  const windows = new Map() // `${loopId}:${sessionId}` -> { mark, sent, grace }: from a fire until the console settles after its prompt went in (hooked: after its own turn, or a grace past a submit-less settle)
 
   const keyOf = (loop, s) => `${loop.id}:${s.id}`
   const forget = (match) => {

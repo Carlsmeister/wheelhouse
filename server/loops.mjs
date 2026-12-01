@@ -16,6 +16,56 @@ const MAX_TIMER = 2 ** 31 - 1 // setTimeout/setInterval treat anything larger as
 const shq = (v) => `'${String(v).replace(/'/g, `'\\''`)}'`
 const ANSI = /\x1b\[[0-9;?]*[ -/]*[@-~]/g
 
+export function validate(input) {
+  const instruction = String(input.instruction || '').slice(0, 8000)
+  if (!instruction.trim()) throw new Error('instruction required')
+  const t = input.trigger || {}
+  let trigger
+  if (t.type === 'schedule') {
+    if (!Number.isFinite(t.everyMs)) throw new Error('schedule needs everyMs')
+    trigger = { type: 'schedule', everyMs: Math.min(MAX_TIMER, Math.max(60_000, t.everyMs)) }
+  } else if (t.type === 'idle') {
+    trigger = { type: 'idle' }
+  } else if (t.type === 'output') {
+    const pattern = String(t.pattern || '')
+    if (!pattern) throw new Error('output trigger needs a pattern')
+    let re
+    try {
+      re = new RegExp(pattern, 'i')
+    } catch {
+      throw new Error('pattern is not a valid regular expression')
+    }
+    // The console echoes the instruction back: a pattern it matches would re-fire forever.
+    if (re.test(instruction)) throw new Error('pattern matches the instruction itself, so the loop would trigger itself')
+    trigger = { type: 'output', pattern }
+  } else throw new Error('trigger must be schedule, idle or output')
+  let target = {}
+  if (input.target?.ids !== undefined) {
+    const ids = input.target.ids
+    if (!Array.isArray(ids) || !ids.length || !ids.every((x) => typeof x === 'string')) throw new Error('pick at least one console')
+    target = { ids }
+  }
+  const s = input.stop || {}
+  const stop = {}
+  if (s.runs !== undefined) {
+    if (!Number.isInteger(s.runs) || s.runs < 1) throw new Error('stop.runs must be a positive whole number')
+    stop.runs = s.runs
+  }
+  if (s.timeMs !== undefined) {
+    if (!Number.isFinite(s.timeMs) || s.timeMs <= 0) throw new Error('stop.timeMs must be positive')
+    stop.timeMs = s.timeMs
+  }
+  if (s.goal) {
+    if (s.goal.type === 'command' && typeof s.goal.command === 'string' && s.goal.command.trim()) stop.goal = { type: 'command', command: s.goal.command }
+    else if (s.goal.type === 'judge' && typeof s.goal.text === 'string' && s.goal.text.trim()) stop.goal = { type: 'judge', text: s.goal.text }
+    else throw new Error('goal needs a command or a description')
+  }
+  // Off: the loop pauses while its consoles are on a workspace tab the user is not looking at.
+  const background = input.background !== false
+  const name = String(input.name || '').trim().slice(0, 80) || instruction.trim().split('\n')[0].slice(0, 48)
+  return { name, instruction, trigger, target, stop, background }
+}
+
 export function createLoops({ sessions, sendPrompt, broadcast, run }) {
   const loops = new Map()
   const timers = new Map()
@@ -167,56 +217,6 @@ export function createLoops({ sessions, sendPrompt, broadcast, run }) {
         broadcast({ type: 'loops', loops: list() })
       }, every),
     )
-  }
-
-  function validate(input) {
-    const instruction = String(input.instruction || '').slice(0, 8000)
-    if (!instruction.trim()) throw new Error('instruction required')
-    const t = input.trigger || {}
-    let trigger
-    if (t.type === 'schedule') {
-      if (!Number.isFinite(t.everyMs)) throw new Error('schedule needs everyMs')
-      trigger = { type: 'schedule', everyMs: Math.min(MAX_TIMER, Math.max(60_000, t.everyMs)) }
-    } else if (t.type === 'idle') {
-      trigger = { type: 'idle' }
-    } else if (t.type === 'output') {
-      const pattern = String(t.pattern || '')
-      if (!pattern) throw new Error('output trigger needs a pattern')
-      let re
-      try {
-        re = new RegExp(pattern, 'i')
-      } catch {
-        throw new Error('pattern is not a valid regular expression')
-      }
-      // The console echoes the instruction back: a pattern it matches would re-fire forever.
-      if (re.test(instruction)) throw new Error('pattern matches the instruction itself, so the loop would trigger itself')
-      trigger = { type: 'output', pattern }
-    } else throw new Error('trigger must be schedule, idle or output')
-    let target = {}
-    if (input.target?.ids !== undefined) {
-      const ids = input.target.ids
-      if (!Array.isArray(ids) || !ids.length || !ids.every((x) => typeof x === 'string')) throw new Error('pick at least one console')
-      target = { ids }
-    }
-    const s = input.stop || {}
-    const stop = {}
-    if (s.runs !== undefined) {
-      if (!Number.isInteger(s.runs) || s.runs < 1) throw new Error('stop.runs must be a positive whole number')
-      stop.runs = s.runs
-    }
-    if (s.timeMs !== undefined) {
-      if (!Number.isFinite(s.timeMs) || s.timeMs <= 0) throw new Error('stop.timeMs must be positive')
-      stop.timeMs = s.timeMs
-    }
-    if (s.goal) {
-      if (s.goal.type === 'command' && typeof s.goal.command === 'string' && s.goal.command.trim()) stop.goal = { type: 'command', command: s.goal.command }
-      else if (s.goal.type === 'judge' && typeof s.goal.text === 'string' && s.goal.text.trim()) stop.goal = { type: 'judge', text: s.goal.text }
-      else throw new Error('goal needs a command or a description')
-    }
-    // Off: the loop pauses while its consoles are on a workspace tab the user is not looking at.
-    const background = input.background !== false
-    const name = String(input.name || '').trim().slice(0, 80) || instruction.trim().split('\n')[0].slice(0, 48)
-    return { name, instruction, trigger, target, stop, background }
   }
 
   function add(input) {

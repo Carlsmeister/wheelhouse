@@ -24,8 +24,8 @@ import {
 } from 'lucide-react'
 import { api, type Loop } from '../api'
 import { consoles, project, useStore, workspace } from '../store'
+import { TEMPLATES as LOOP_TEMPLATES, type LoopTemplate, type Trigger } from '../loopTemplates'
 
-type Trigger = 'schedule' | 'idle' | 'output'
 const INTERVALS: [string, number][] = [
   ['5 min', 5],
   ['10 min', 10],
@@ -37,65 +37,17 @@ const INTERVALS: [string, number][] = [
 // The stepper's stops, in minutes.
 const STEPS = [1, 2, 3, 5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 240, 360, 480, 720, 1440]
 
-type Template = { name: string; icon: React.ReactNode; about: string; instruction: string; trigger: Trigger; minutes?: number; pattern?: string }
-const TEMPLATES: Template[] = [
-  {
-    name: 'Progress check',
-    icon: <Activity size={15} />,
-    about: 'Every 15 min, each agent says what it got done, what comes next and what is in its way.',
-    instruction: 'Give a short progress report: what you finished since the last check, what you are doing next, and anything blocking you.',
-    trigger: 'schedule',
-    minutes: 15,
-  },
-  {
-    name: 'Keep them moving',
-    icon: <Footprints size={15} />,
-    about: 'When an agent goes idle, it picks up the next task, so the team never stalls.',
-    instruction: 'If your current task is done, pick up the next open task and keep going. If nothing is left, say so in one line.',
-    trigger: 'idle',
-  },
-  {
-    name: 'Build rescue',
-    icon: <Wrench size={15} />,
-    about: 'As soon as a console prints FAILED, that agent stops and fixes the failure first.',
-    instruction: 'The last command failed. Stop what you are doing, find the root cause of the failure and fix it before moving on.',
-    trigger: 'output',
-    pattern: 'FAILED',
-  },
-  {
-    name: 'Test watchdog',
-    icon: <ShieldCheck size={15} />,
-    about: 'Every 30 min the test suite runs, and anything failing gets fixed right there.',
-    instruction:
-      'Run the test suite. If anything fails, fix the root cause (not the test), run it again and commit the fix with a short message. If everything passes, reply only "ALL GREEN".',
-    trigger: 'schedule',
-    minutes: 30,
-  },
-  {
-    name: 'Commit checkpoint',
-    icon: <GitCommitVertical size={15} />,
-    about: 'Every 20 min the work in progress is committed with a clear message, so nothing gets lost.',
-    instruction: 'Commit your working changes now with a clear message that says what changed. Do not push.',
-    trigger: 'schedule',
-    minutes: 20,
-  },
-  {
-    name: 'Review sweep',
-    icon: <Search size={15} />,
-    about: 'Every 30 min the latest changes are checked for bugs and dead code, and fixed.',
-    instruction: 'Review the changes made since the last sweep for bugs, dead code and missed edge cases, and fix what you find.',
-    trigger: 'schedule',
-    minutes: 30,
-  },
-  {
-    name: 'Hourly standup',
-    icon: <AlarmClock size={15} />,
-    about: 'Once an hour, every agent writes a three-line standup: done, doing, blocked.',
-    instruction: 'Write a three-line standup: done, doing, blocked.',
-    trigger: 'schedule',
-    minutes: 60,
-  },
-]
+type Template = LoopTemplate & { icon: React.ReactNode }
+const ICONS: Record<string, React.ReactNode> = {
+  'Progress check': <Activity size={15} />,
+  'Keep them moving': <Footprints size={15} />,
+  'Build rescue': <Wrench size={15} />,
+  'Test watchdog': <ShieldCheck size={15} />,
+  'Commit checkpoint': <GitCommitVertical size={15} />,
+  'Review sweep': <Search size={15} />,
+  'Hourly standup': <AlarmClock size={15} />,
+}
+const TEMPLATES: Template[] = LOOP_TEMPLATES.map((t) => ({ ...t, icon: ICONS[t.name] }))
 
 const minutesLabel = (m: number) => (m % 60 === 0 ? `${m / 60} h` : `${m} min`)
 

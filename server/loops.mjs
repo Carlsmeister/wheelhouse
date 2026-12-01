@@ -325,11 +325,11 @@ export function createLoops({ sessions, sendPrompt, broadcast, run }) {
     return { ok: true }
   }
 
-  function onStatus(s, status) {
+  function onStatus(s, status, prev) {
     if (!settled(s)) return
     for (const loop of loops.values()) endTurn(keyOf(loop, s), s)
-    // A hooked agent goes done -> idle when the user types into it: that is not the agent finishing.
-    if (s.agent?.hooks && status === 'idle' && Date.now() - (s.lastInputAt || 0) < 1000) return
+    // A done -> idle the user's typing causes is not the agent finishing, for any agent.
+    if ((s.agent?.hooks || prev === 'done') && status === 'idle' && Date.now() - (s.lastInputAt || 0) < 1000) return
     for (const loop of loops.values()) {
       if (!loop.active || loop.trigger?.type !== 'idle' || !mine(loop, s)) continue
       if (targets(loop, s)) trigger(loop, s)

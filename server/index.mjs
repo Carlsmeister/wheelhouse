@@ -225,10 +225,11 @@ function publishSubagents(s) {
 
 function setStatus(s, status) {
   if (s.status === status) return
+  const prev = s.status
   s.status = status
   s.statusAt = Date.now()
   broadcast({ type: 'status', id: s.id, status, at: s.statusAt })
-  loops.onStatus(s, status)
+  loops.onStatus(s, status, prev)
 }
 
 // No `=` in the bare set: zsh expands a leading `=word` to a command path.

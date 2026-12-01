@@ -1,6 +1,7 @@
 // Proves when an output loop's window over its own turn opens and closes: from the fire until the
 // console settles after the loop's prompt went in; for a hooked agent once its own turn ended, or a grace
-// after a settle with no prompt submit.
+// after a settle with no prompt submit. Also proves a done -> idle from the user's typing is no turn end
+// for an idle loop.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -50,7 +51,7 @@ const turnFixture = async (t, { hooks = false, status = 'idle', submits = 0, ref
     s,
     fire: async () => { manager.runNow(loop.id); await flush() },
     resolve: async (i, ok) => { prompts[i].resolve(ok); await flush() },
-    setStatus: (st) => { s().status = st; manager.onStatus(s(), st) }, // as the server's setStatus does
+    setStatus: (st) => { const prev = s().status; s().status = st; manager.onStatus(s(), st, prev) }, // as the server's setStatus does
     output: async () => { manager.onOutput(s(), 'BUILD FAILED\r\n'); await flush() },
     tick: async (ms) => { t.mock.timers.tick(ms); await flush() },
   }
@@ -200,4 +201,22 @@ test('a prompt submit within the grace keeps the window open until the next sett
   f.setStatus('done')
   await f.output()
   assert.equal(f.prompts.length, 2)
+})
+
+test('typing into a hook-less console at done is no turn end for an idle loop', async (t) => {
+  const f = await turnFixture(t, { status: 'done' })
+  f.manager.add({ instruction: 'Next.', trigger: { type: 'idle' }, target: { ids: ['c1'] } })
+  f.s().lastInputAt = Date.now()
+  f.setStatus('idle')
+  await f.tick(11_000)
+  assert.equal(f.calls(), 0)
+})
+
+test('a hook-less settle just after a keystroke still ends a turn for an idle loop', async (t) => {
+  const f = await turnFixture(t, { status: 'working' })
+  f.manager.add({ instruction: 'Next.', trigger: { type: 'idle' }, target: { ids: ['c1'] } })
+  f.s().lastInputAt = Date.now()
+  f.setStatus('idle')
+  await f.tick(11_000)
+  assert.equal(f.calls(), 1)
 })

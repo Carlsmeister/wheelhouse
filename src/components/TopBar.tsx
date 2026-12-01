@@ -160,7 +160,7 @@ export function TopBar() {
       <span className="pill" title="Agents running right now">
         <span className="dot" style={{ background: 'var(--live)', width: 7, height: 7 }} /> {live} <span className="muted">running</span>
       </span>
-      <button className="pill usage-pill" title="How much of your plan you have used" onClick={() => s.set({ modal: useStore.getState().modal === 'usage' ? null : 'usage', usageView: 'usage' })}>
+      <button className="pill usage-pill" title={resets ? "When Claude's first plan limit resets, from claude /usage" : "Today's Claude tokens from this Mac's local session logs, not plan usage"} onClick={() => s.set({ modal: useStore.getState().modal === 'usage' ? null : 'usage', usageView: 'usage' })}>
         <Info size={15} color="var(--muted)" />
         <ClaudeMark size={14} />
         {resets ? (

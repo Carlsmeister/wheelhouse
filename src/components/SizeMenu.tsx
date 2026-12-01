@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 
 // A size on the board, in the form it is stored and shown.
@@ -6,12 +6,13 @@ export const sizeText = (w: number, h: number) => `${Math.round(w)} × ${Math.ro
 export const parseSize = (v: string) => v.split(' × ').map(Number) as [number, number]
 
 // Closes on Esc, a click elsewhere or the board scrolling: typing a custom size must survive the pointer wandering off.
-export function useClickAway(onClose: () => void) {
+export function useClickAway(onClose: () => void, toggle?: RefObject<Element | null>) {
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const away = (e: PointerEvent) => {
       const t = e.target as Element
-      if (!ref.current?.contains(t) && !t.closest?.('[data-popover-toggle]')) onClose()
+      // A menu opened from a button passes it, so that button toggles while every other popover toggle closes the menu.
+      if (!ref.current?.contains(t) && !(toggle ? toggle.current?.contains(t) : t.closest?.('[data-popover-toggle]'))) onClose()
     }
     const key = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
     // The board scrolls under a menu that stays put: it would end up pointing at nothing.

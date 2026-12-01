@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState } from 'react'
+import { memo, useEffect, useRef, useState, type RefObject } from 'react'
 import { Handle, NodeResizer, Position, type Node, type NodeProps } from '@xyflow/react'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
@@ -9,7 +9,7 @@ import { agentColor, consoles, launchCache, project, useStore, workspace, type C
 import { CONSOLE_SIZE, MIN_CONSOLE } from '../layout'
 import { focusesOnDoubleClick } from '../dblclick'
 import { ContextChip, ContextDetails, useContextReport } from './ContextPanel'
-import { parseSize, Popover, SizeMenu, sizeText } from './SizeMenu'
+import { parseSize, Popover, SizeMenu, sizeText, useClickAway } from './SizeMenu'
 import { AGENTS, agentById } from '../../shared/agents.js'
 import { AgentGlyph, AgentIcon } from './icons'
 import { initials } from './UsagePanel'
@@ -303,6 +303,42 @@ function HandoffMenu({ id, role, onClose }: { id: string; role?: string; onClose
   )
 }
 
+// The header's Switch agent menu: it closes on Escape, a pointer-down outside it or the window losing focus, so a menu left open does not wait for a stray click that switches and restarts the console.
+function AgentMenu({ id, toggle, onClose }: { id: string; toggle: RefObject<HTMLButtonElement | null>; onClose: () => void }) {
+  const profiles = useStore((s) => s.settings.profiles) ?? []
+  const { updateData, restartConsole } = useStore.getState()
+  useEffect(() => {
+    // A pointer-down inside a web tile's page lands in its iframe and never reaches the window, but the window's blur does.
+    addEventListener('blur', onClose)
+    return () => removeEventListener('blur', onClose)
+  }, [])
+  return (
+    <div ref={useClickAway(onClose, toggle)} className="menu nodrag nowheel" style={{ top: 44, left: 8, width: 260, maxHeight: 320, overflow: 'auto' }}>
+      <div className="menu-title">Switch agent</div>
+      {AGENTS.flatMap((a) =>
+        // The default sign-in first, then each extra account of this CLI (Settings › Accounts).
+        [undefined, ...profiles.filter((p) => p.agent === a.id)].map((p) => (
+          <button
+            key={`${a.id}:${p?.id ?? ''}`}
+            className="menu-item"
+            onClick={() => {
+              onClose()
+              updateData(id, { agent: a.id, profile: p?.id })
+              restartConsole(id)
+            }}
+          >
+            <AgentIcon id={a.id} size={28} />
+            <span className="title" style={{ fontSize: 14 }}>
+              {a.name}
+              {p && <span style={{ color: 'var(--muted)' }}> · {p.name}</span>}
+            </span>
+          </button>
+        )),
+      )}
+    </div>
+  )
+}
+
 const NO_SUBAGENTS: Subagent[] = []
 const SUBAGENT_LINGER_MS = 20_000
 
@@ -383,6 +419,7 @@ function ConsoleNodeImpl({ id, data, selected, width, height }: NodeProps<Node<C
   const [editing, setEditing] = useState(false)
   const [confirmClose, setConfirmClose] = useState(false)
   const [agentMenu, setAgentMenu] = useState(false)
+  const agentToggle = useRef<HTMLButtonElement>(null)
   const [handMenu, setHandMenu] = useState(false)
   const [exited, setExited] = useState(false)
   const [exitReason, setExitReason] = useState<string | null>(null)
@@ -427,7 +464,7 @@ function ConsoleNodeImpl({ id, data, selected, width, height }: NodeProps<Node<C
       <div className={`console ${status}`} style={{ ['--c' as string]: `color-mix(in srgb, ${color} 48%, var(--panel-3))` }}>
         <WirePick id={id} />
         <div className="console-head">
-          <button className="agent-switch nodrag" onClick={() => setAgentMenu((v) => !v)} title={agentById(data.agent)?.name}>
+          <button ref={agentToggle} className="agent-switch nodrag" onClick={() => setAgentMenu((v) => !v)} title={agentById(data.agent)?.name}>
             <AgentGlyph id={data.agent} size={19} />
             <ChevronDown size={12} />
           </button>
@@ -499,31 +536,7 @@ function ConsoleNodeImpl({ id, data, selected, width, height }: NodeProps<Node<C
 
         {handMenu && <HandoffMenu id={id} role={data.role} onClose={() => setHandMenu(false)} />}
 
-        {agentMenu && (
-          <div className="menu nodrag nowheel" style={{ top: 44, left: 8, width: 260, maxHeight: 320, overflow: 'auto' }}>
-            <div className="menu-title">Switch agent</div>
-            {AGENTS.flatMap((a) =>
-              // The default sign-in first, then each extra account of this CLI (Settings › Accounts).
-              [undefined, ...profiles.filter((p) => p.agent === a.id)].map((p) => (
-                <button
-                  key={`${a.id}:${p?.id ?? ''}`}
-                  className="menu-item"
-                  onClick={() => {
-                    setAgentMenu(false)
-                    updateData(id, { agent: a.id, profile: p?.id })
-                    restartConsole(id)
-                  }}
-                >
-                  <AgentIcon id={a.id} size={28} />
-                  <span className="title" style={{ fontSize: 14 }}>
-                    {a.name}
-                    {p && <span style={{ color: 'var(--muted)' }}> · {p.name}</span>}
-                  </span>
-                </button>
-              )),
-            )}
-          </div>
-        )}
+        {agentMenu && <AgentMenu id={id} toggle={agentToggle} onClose={() => setAgentMenu(false)} />}
 
         {confirmClose && (
           <div className="confirm-bar nodrag">

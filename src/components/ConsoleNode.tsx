@@ -91,6 +91,7 @@ function launchParams(id: string, epoch: number): Record<string, string> {
     cwd: d.cwd,
     yolo: d.yolo ? '1' : '0',
     ...(d.lead ? { lead: '1' } : {}),
+    ...(d.helpersYolo ? { helpersYolo: '1' } : {}),
     ...(d.profile ? { profile: d.profile } : {}),
     ...(folders?.length ? { dirs: JSON.stringify(folders) } : {}),
   }

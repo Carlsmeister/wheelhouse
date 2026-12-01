@@ -47,9 +47,9 @@ after(async () => {
   await board?.stop()
 })
 
-const openConsole = async (id, agent, { lead, yolo } = {}) => {
+const openConsole = async (id, agent, { lead, yolo, helpersYolo } = {}) => {
   fs.rmSync(path.join(rec, id), { force: true })
-  const flags = `${lead ? '&lead=1' : ''}${yolo ? '&yolo=1' : ''}`
+  const flags = `${lead ? '&lead=1' : ''}${yolo ? '&yolo=1' : ''}${helpersYolo ? '&helpersYolo=1' : ''}`
   const ws = new WebSocket(`ws://127.0.0.1:${board.fixture.port}/ws/pty?id=${id}&agent=${agent}&cwd=${encodeURIComponent(board.home)}&cols=80&rows=24${flags}`, { origin: ORIGIN })
   await new Promise((resolve, reject) => {
     ws.on('open', resolve)
@@ -210,8 +210,8 @@ test('a lead creates a helper that runs an agent CLI, gives it work and gets its
   const made = await call(P, 'create_helper', { name: 'Echo', task: 'ping', agent: 'codex' })
   assert.ok(!made.isError, made.content[0].text)
   const helper = feed.seen.find((e) => e.type === 'helper')
-  assert.deepEqual([helper?.parent, helper?.name, helper?.agent, helper?.yolo], ['l-y', 'Echo', 'codex', true], 'the board is told where to draw it')
-  assert.ok((await argv(helper.id)).includes('--dangerously-bypass-approvals-and-sandbox'))
+  assert.deepEqual([helper?.parent, helper?.name, helper?.agent, helper?.yolo], ['l-y', 'Echo', 'codex', false], 'the board is told where to draw it')
+  assert.ok(!(await argv(helper.id)).includes('--dangerously-bypass-approvals-and-sandbox'), 'a YOLO lead alone does not make its helpers YOLO')
   assert.match((await call(P, 'wait_for_helpers', { timeout_seconds: 15 })).content[0].text, /^Echo: idle[\s\S]*PONG_42/)
   assert.ok((await call(P, 'message_helper', { name: 'Nobody', text: 'hi' })).isError)
   assert.equal((await rpc(`/mcp/${helper.id}`, INITIALIZE)).status, 403)
@@ -230,6 +230,19 @@ test('a lead creates a helper that runs an agent CLI, gives it work and gets its
   for (const path of [`/mcp/${claudeHelper.id}`, `/mcp/${claudeHelper.id}/${S}`]) assert.equal((await rpc(path, INITIALIZE)).status, 403, path)
 
   for (const id of [helper.id, claudeHelper.id, 'l-y']) await closeConsole(id)
+  await feed.close()
+})
+
+test("a lead's helpers skip permissions only when the lead does and the board said so", { timeout: 30000 }, async () => {
+  const feed = await events()
+  for (const [id, flags, want] of [['l-c', { yolo: true, helpersYolo: true }, true], ['l-n', { helpersYolo: true }, false]]) {
+    await openConsole(id, 'claude', { lead: true, ...flags })
+    const made = await call(await teamPath(id), 'create_helper', { name: 'Echo', task: 'ping', agent: 'codex' })
+    assert.ok(!made.isError, made.content[0].text)
+    const helper = feed.seen.find((e) => e.type === 'helper' && e.parent === id)
+    assert.equal(helper.yolo, want, id)
+    assert.equal((await argv(helper.id)).includes('--dangerously-bypass-approvals-and-sandbox'), want, id)
+  }
   await feed.close()
 })
 

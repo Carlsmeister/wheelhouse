@@ -1,6 +1,6 @@
 // A test-owned stand-in for an agent CLI (the hook-less `gemini` by default): a console the server treats
 // as an agent, which records its argv and every byte it receives, shows a question on request, and prints
-// a failure line on request.
+// a failure line or an OSC 9 notification on request.
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -34,6 +34,8 @@ process.stdin.on('data', (chunk) => {
   const text = chunk.toString()
   if (text.includes('STAND_IN_REPLY')) for (const ms of [1000, 2000, 3000]) setTimeout(() => out('BUILD FAILED\\r\\n'), ms)
   if (text.includes('STAND_IN_LATE')) setTimeout(() => out('BUILD FAILED\\r\\n'), 6000)
+  // Output after a notice without typing after it: 'OSC_DONE STAND_IN_BURST' is one input, the notice then the lines.
+  if (text.includes('STAND_IN_BURST')) for (let i = 1; i <= 20; i++) setTimeout(() => out('line ' + i + '\\r\\n'), i * 50)
   if (showing && text.includes('\\r')) {
     if (!sticky) { out('\\x1b[2J\\x1b[HANSWERED\\r\\n'); showing = false }
   } else if (text.includes('SHOW_STICKY_MENU')) { menu(); sticky = true }
@@ -42,7 +44,13 @@ process.stdin.on('data', (chunk) => {
     for (let ms = 500; ms <= 2000; ms += 300) setTimeout(busyMenu, ms)
   }
   else if (text.includes('SHOW_MENU')) menu()
-  else out(text.replace(/\\r|\\n/g, '\\r\\n'))
+  // Codex's OSC 9 notifications. The bytes follow Codex's documented form and its binary's prefixes;
+  // they are not yet captured from a live run, which the #72 observation is to confirm.
+  else if (text.includes('OSC_APPROVAL')) out('\\x1b]9;Approval requested: touch probe.txt\\x07Waiting for approval\\r\\n')
+  else if (text.includes('OSC_DONE')) out('\\x1b]9;Created probe.txt containing hi\\x07')
+  else if (text.includes('OSC_SPLIT')) { out('\\x1b]9;Approval req'); setTimeout(() => out('uested: touch probe.txt\\x07'), 60) }
+  else if (text.includes('OSC_PROGRESS')) out('\\x1b]9;4;1;50\\x07')
+  else if (!text.includes('STAND_IN_BURST')) out(text.replace(/\\r|\\n/g, '\\r\\n'))
 })
 `
 

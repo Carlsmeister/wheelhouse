@@ -1,7 +1,10 @@
 // Proves Needs you stands while its question waits: later output, the idle timer, tool hooks and the
 // idle notice leave it, and only an answer, the board's Stop or a new prompt moves the console on.
+// Codex's OSC 9 notifications set Needs you and Done, which its later output leaves alone.
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
 import WebSocket from 'ws'
 import { startBoard } from './helpers/stand-in-agent.mjs'
 
@@ -12,7 +15,7 @@ let events
 const seen = []
 
 before(async () => {
-  board = await startBoard({ standIns: ['gemini', 'claude'] })
+  board = await startBoard({ standIns: ['gemini', 'claude', 'codex'] })
   events = new WebSocket(`ws://127.0.0.1:${board.fixture.port}/ws/events`, { origin: 'http://localhost:5173' })
   events.on('message', (m) => seen.push(JSON.parse(String(m))))
   await new Promise((r) => events.on('open', r))
@@ -156,4 +159,88 @@ test('a plain shell never reaches Needs you', { timeout: 30000 }, async () => {
     await sleep(150)
   }
   await close('s-menu', ws)
+})
+
+const reaches = (id, status, ms = 3000) => board.until(async () => (await statusOf(id)) === status, ms)
+
+// Fails as soon as the console shows one of `statuses` within `ms`.
+async function never(id, statuses, ms) {
+  const t0 = Date.now()
+  while (Date.now() - t0 < ms) {
+    const status = await statusOf(id)
+    assert.ok(!statuses.includes(status), `${id} reached ${status}`)
+    await sleep(150)
+  }
+}
+
+test('a Codex console starts with approval and turn-complete notifications as OSC 9', { timeout: 30000 }, async () => {
+  const ws = await board.open('x-argv', { agent: 'codex' })
+  const argv = JSON.parse(fs.readFileSync(path.join(board.home, 'argv-x-argv.json'), 'utf8'))
+  assert.deepEqual(argv, [
+    '-c', 'tui.notifications=["agent-turn-complete","approval-requested"]',
+    '-c', 'tui.notification_method="osc9"',
+    '-c', 'tui.notification_condition="always"',
+  ])
+  await close('x-argv', ws)
+})
+
+test("Codex's approval notice sets Needs you that output keeps until a keystroke answers", { timeout: 30000 }, async () => {
+  const ws = await board.open('x-approve', { agent: 'codex' })
+  await data('x-approve', 'OSC_APPROVAL')
+  assert.ok(await reaches('x-approve', 'needs'), 'the approval notice never set Needs you')
+  assert.equal((await sessionOf('x-approve')).ask, null)
+  await data('x-approve', 'STAND_IN_BURST')
+  await sleep(3500)
+  assert.equal(await statusOf('x-approve'), 'needs')
+  await key('x-approve', ws, 'y')
+  await data('x-approve', 'STAND_IN_BURST')
+  assert.ok(await reaches('x-approve', 'working'), 'output after the answer never set Working')
+  await close('x-approve', ws)
+})
+
+test("Codex's turn-complete notice sets Done that redraws keep until the person types", { timeout: 30000 }, async () => {
+  const ws = await board.open('x-done', { agent: 'codex' })
+  // One input: typing after the notice would itself move Done to Ready.
+  const sent = Date.now()
+  await data('x-done', 'OSC_DONE STAND_IN_BURST')
+  assert.ok(await reaches('x-done', 'done'), 'the turn-complete notice never set Done')
+  // The burst's last line comes 1 s after the send and its settle 2.5 s later: check 1 s past that.
+  await sleep(Math.max(0, 4500 - (Date.now() - sent)))
+  assert.equal(await statusOf('x-done'), 'done')
+  await key('x-done', ws, 'a')
+  assert.ok(await reaches('x-done', 'idle', 5000), 'typing never set Ready')
+  await close('x-done', ws)
+})
+
+test('a split OSC 9 still counts and a progress report does not', { timeout: 30000 }, async () => {
+  const split = await board.open('x-split', { agent: 'codex' })
+  await data('x-split', 'OSC_SPLIT')
+  assert.ok(await reaches('x-split', 'needs'), 'the split notice never set Needs you')
+  await close('x-split', split)
+  const progress = await board.open('x-progress', { agent: 'codex' })
+  await data('x-progress', 'OSC_PROGRESS')
+  await never('x-progress', ['needs', 'done'], 2000)
+  await close('x-progress', progress)
+})
+
+test('a hook-less agent without notifications ignores OSC 9', { timeout: 30000 }, async () => {
+  const ws = await board.open('g-osc')
+  await data('g-osc', 'OSC_DONE')
+  await never('g-osc', ['done'], 2000)
+  await close('g-osc', ws)
+})
+
+test("a loop's prompt moves a Codex Done to Working", { timeout: 30000 }, async () => {
+  const ws = await board.open('x-loop', { agent: 'codex' })
+  await data('x-loop', 'OSC_DONE')
+  assert.ok(await reaches('x-loop', 'done'), 'the turn-complete notice never set Done')
+  const loop = await (await board.api('POST', '/api/loops', { instruction: 'NEXT_TURN', trigger: { type: 'schedule', everyMs: 60000 }, target: { ids: ['x-loop'] } })).json()
+  try {
+    assert.equal((await board.api('POST', `/api/loops/${loop.id}/run`, {})).status, 200)
+    assert.ok(await board.until(() => board.received('x-loop').includes('NEXT_TURN\r'), 15000), 'the prompt never went in')
+    assert.equal(await statusOf('x-loop'), 'working')
+  } finally {
+    await board.api('DELETE', `/api/loops/${loop.id}`)
+  }
+  await close('x-loop', ws)
 })

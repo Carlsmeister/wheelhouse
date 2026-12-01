@@ -169,6 +169,16 @@ function publishAsk(s, ask) {
   setStatus(s, 'needs')
 }
 
+// An OSC 9 notification from a CLI asked to send them (`notify` in the catalogue): an approval
+// request is a question, anything else ends the turn.
+function onNotice(s, text) {
+  if (/^\d;/.test(text)) return // an OSC 9;n sub-command, such as a progress report
+  if (text.startsWith('Approval requested') || text.startsWith('Codex wants to edit')) {
+    s.unanswered = true
+    setStatus(s, 'needs')
+  } else setStatus(s, 'done')
+}
+
 // Whether an automatic prompt waits behind a question in this console.
 function setHeld(s, held) {
   if (held === !!s.held) return
@@ -260,8 +270,11 @@ function commandFor(agent, { id, sessionId, resume, yolo, leadSecret, dirs = [] 
     const told = [leadSecret && LEAD_PROMPT, dirs.length && foldersPrompt(dirs)].filter(Boolean).join('\n\n')
     if (told) parts.push('--append-system-prompt', told)
     if (yolo) parts.push('--dangerously-skip-permissions')
-  } else if (agent.id === 'codex' && yolo) {
-    parts.push('--dangerously-bypass-approvals-and-sandbox')
+  } else if (agent.id === 'codex') {
+    // Codex's own per-run settings, asking it to announce approval requests and turn ends as OSC 9
+    // (read in spawnSession).
+    parts.push('-c', 'tui.notifications=["agent-turn-complete","approval-requested"]', '-c', 'tui.notification_method="osc9"', '-c', 'tui.notification_condition="always"')
+    if (yolo) parts.push('--dangerously-bypass-approvals-and-sandbox')
   }
   return parts.map(shq).join(' ')
 }
@@ -324,6 +337,13 @@ function spawnSession({ id, agentId, cwd, cols, rows, sessionId, resume, yolo, l
   const screen = new headless.Terminal({ cols: cols || 100, rows: rows || 30, scrollback: 0, allowProposedApi: true })
   // A lead's helpers skip permissions only when the lead does and the board asked for it too.
   const s = { id, agent, cwd: dir, yolo: !!yolo, lead: !!leadSecret, leadSecret, helpersYolo: !!(leadSecret && yolo && helpersYolo), profile, pty: p, screen, ask: null, activity: null, outbox: '', flushTimer: null, unacked: new Map(), paused_output: false, stallTimer: null, buf: '', status: 'idle', statusAt: Date.now(), clients: new Set(), paused: false, idleTimer: null, quietUntil: 0, lastInputAt: 0, lastOutputAt: 0, subagents: new Map() }
+  // The screen's parser reassembles a notification split across writes.
+  if (agent.notify) {
+    screen.parser.registerOscHandler(9, (text) => {
+      if (sessions.get(id) === s) onNotice(s, text)
+      return true
+    })
+  }
   p.onData((d) => {
     s.buf = s.buf.length + d.length > MAX_BUF ? (s.buf + d).slice(-MAX_BUF) : s.buf + d
     s.lastOutputAt = Date.now()
@@ -346,11 +366,15 @@ function spawnSession({ id, agentId, cwd, cols, rows, sessionId, resume, yolo, l
     if (Date.now() < s.quietUntil) return
     loops.onOutput(s, d)
     // Agents without hooks: status from output activity. A question stays `needs` while it is redrawn,
-    // and until it is answered, even once a repaint hides its menu.
+    // and until it is answered, even once a repaint hides its menu. A notified Done stands until the
+    // person types or a prompt goes in: a CLI redraws after its turn ends.
     if (!agent.hooks) {
-      if (!s.ask && !questionWaits(s)) setStatus(s, 'working')
+      if (!s.ask && !questionWaits(s) && s.status !== 'done') setStatus(s, 'working')
       clearTimeout(s.idleTimer)
-      const settle = () => (s.ask || questionWaits(s) ? (s.idleTimer = setTimeout(settle, 2500)) : setStatus(s, 'idle'))
+      const settle = () => {
+        if (s.ask || questionWaits(s)) s.idleTimer = setTimeout(settle, 2500)
+        else if (s.status !== 'done') setStatus(s, 'idle')
+      }
       s.idleTimer = setTimeout(settle, 2500)
     }
   })
@@ -484,6 +508,9 @@ function sendPrompt(s, raw, wanted = () => true) {
     await sleep(120)
     if (sessions.get(s.id) !== s || asking(s) || (await questionOnScreen(s))) return false
     writeTo(s, '\r')
+    // A hook-less Done would otherwise stand through the turn this prompt starts. Claude's
+    // UserPromptSubmit sets Working, and a slash command it runs locally leaves it as it was.
+    if (!s.agent.hooks && s.status === 'done') setStatus(s, 'working')
     await sleep(150)
     if (!s.agent.hooks || busy || text.includes('\n')) return true // a pasted block shows as "[Pasted text]", not as itself
     await sleep(SUBMIT_WAIT_MS)

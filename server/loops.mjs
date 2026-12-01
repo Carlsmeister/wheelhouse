@@ -328,8 +328,9 @@ export function createLoops({ sessions, sendPrompt, broadcast, run }) {
   function onStatus(s, status) {
     if (!settled(s)) return
     for (const loop of loops.values()) endTurn(keyOf(loop, s), s)
-    // A hooked agent goes done -> idle when the user types into it: that is not the agent finishing.
-    if (s.agent?.hooks && status === 'idle' && Date.now() - (s.lastInputAt || 0) < 1000) return
+    // A signalled agent (hooks or notifications) goes done -> idle when the user types into it: that is
+    // not the agent finishing.
+    if ((s.agent?.hooks || s.agent?.notify) && status === 'idle' && Date.now() - (s.lastInputAt || 0) < 1000) return
     for (const loop of loops.values()) {
       if (!loop.active || loop.trigger?.type !== 'idle' || !mine(loop, s)) continue
       if (targets(loop, s)) trigger(loop, s)

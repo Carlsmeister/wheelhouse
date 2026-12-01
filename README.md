@@ -213,7 +213,7 @@ Wheelhouse runs whichever of them are installed and on your `PATH`.
 | ------------------------------------------------ | --------------------- | -------------------- |
 | Real terminal, groups, wires, loops, command bar | yes                   | yes                  |
 | Buttons for the questions it asks                | yes                   | when it draws a menu |
-| Working / Needs you / Done                       | exact, from its hooks | Working and Needs you estimated from its output; Done not detected yet (#15). Except Codex, which signals Needs you and Done, though the notices the board reads are modelled, not yet captured from real Codex, so unverified ([docs/status.md](docs/status.md)) |
+| Working / Needs you / Done                       | exact, from its hooks | Working and Needs you estimated from its output; Done not detected yet (#15). Codex signals Needs you and Done, by notices modelled, not captured from real Codex, so unverified. A plain shell: Working and Ready only, estimated ([docs/status.md](docs/status.md)) |
 | Conversation in the simple view, context gauge   | yes                   | not yet              |
 | Connected folders                                | yes (`--add-dir`)     | tell it the path     |
 | Resume, lead and helpers                         | yes                   | not yet              |

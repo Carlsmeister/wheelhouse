@@ -16,15 +16,14 @@ what real agents were seen to do. `exactStatus` in `shared/agents.js` is the cod
 | **Paused** | You paused the console; the process is stopped until you resume it. |
 | **Stopped** | The console is not running. |
 
-Ready, Done, Paused and Stopped keep their pill colours and words. Working's dot breathes;
-Needs you never moves and takes a solid amber ring, an amber-tinted head and a diamond dot (DESIGN.md).
+How each one looks, Needs you's ring, head and dot included: [DESIGN.md](../DESIGN.md).
 
 ## Where each status comes from
 
 | Agent | Ready | Working | Needs you | Done |
 |---|---|---|---|---|
 | **Claude Code** (hooks) | exact: SessionStart, and the idle notice (`idle_prompt`) while Working | exact: UserPromptSubmit, PreToolUse, PostToolUse | exact: a Notification of type `permission_prompt` or `elicitation_dialog`, or one without a type; its menu read off the screen usually gets there first. Other Notification types (`auth_success`) change nothing | exact: Stop |
-| **Codex** (OSC 9 notifications) | estimated: 2.5 s without output | estimated: output | exact: the approval notice ("Approval requested…", "Codex wants to edit…") | exact: the turn-complete notice, which also ends a Needs you |
+| **Codex** (OSC 9 notifications) | estimated: 2.5 s without output | estimated: output | exact: the approval notice ("Approval requested…", "Codex wants to edit…"), or its menu read off the screen | exact: the turn-complete notice, which also ends a Needs you |
 | **Gemini and every other catalogue agent** | estimated: 2.5 s without output | estimated: output | estimated: a numbered or pointer menu read off the screen | not supported until #15 |
 | **Plain shell** | estimated: 2.5 s without output | estimated: output | not supported | not supported |
 
@@ -33,8 +32,9 @@ Needs you never moves and takes a solid amber ring, an amber-tinted head and a d
   you press a key in its console (Ready) or a prompt goes in (Working).
 - **Codex's notices are unverified.** The board asks Codex for them per session with `-c` flags
   (`tui.notifications`, `tui.notification_method="osc9"`, `tui.notification_condition="always"`). The byte sequences the board reads
-  are modelled from strings in the Codex binary, never captured from a real Codex run, so a
-  Codex console may in practice stay estimated like Gemini.
+  are modelled from strings in the Codex binary, never captured from a real Codex run. If the
+  notices never arrive, Needs you comes only from the screen yet still shows as exact, and Done
+  never comes.
 - **Gemini's follow-up is #15**: Gemini CLI has hooks, OSC 9 notifications and window-title
   icons, and any of them could make its states exact.
 
@@ -42,8 +42,9 @@ Needs you never moves and takes a solid amber ring, an amber-tinted head and a d
 
 Needs you stands while its question is unanswered: output, quiet, a tool hook (a sub-agent's
 included) and the idle notice never clear it. A key that answers (Return, Esc, a digit, or a
-single letter on an agent without hooks), a button on the board, the Stop button, a new prompt or
-the end of the turn releases it, and the agent's next signal sets the status.
+single letter on an agent without hooks), a button on the board, the Stop button or the end of the
+turn releases it, while a prompt sent meanwhile waits behind the question; after release the board
+or the agent's next signal sets the status.
 
 ## Known limits
 
@@ -53,23 +54,25 @@ the end of the turn releases it, and the agent's next signal sets the status.
 - **Claude Code's permission notice comes 6 s after its menu.** Measured twice: 6.02 s from the
   menu's first frame to the server applying the `permission_prompt` Notification. The screen
   reading sets Needs you about 0.15 s after the menu, so the card is right long before the
-  notice. Answered within 5 s, Claude sends no notice at all. Answered at 6.00 s, the notice
+  notice. Answered at 0.15 s and at 5 s, no notice came. Answered at 6.00 s, the notice
   landed 20 ms after the answer and set the hold again: the card said Needs you through the rest
   of the turn, 2.7 s, until Stop. A longer turn would hold it longer.
-- **Esc can leave Claude Code at Working.** Claude fires no hook for an interrupt. The board then
-  looks for Claude's interrupt note in its transcript 1.2 s and 3.5 s after Esc, but reads only
+- **Esc can leave Claude Code at Working.** Claude fires no hook for an interrupt. After the
+  board's Stop button (which sends Esc) the board looks for Claude's interrupt note in its
+  transcript 1.2 s and 3.5 s later; an Esc typed in the terminal gets no look-up at all and leaves
+  Working as it is. The look-up reads only
   transcripts under `~/.claude/projects` and the board's own account profiles. In the observation
   the transcripts lay elsewhere (`CLAUDE_CONFIG_DIR` pointed at another profile). The note landed
-  0.9 s and 3.6 s after Esc: the second one after the board's last look, so even a readable
+  0.9 s and 3.6 s after Stop: the second one after the board's last look, so even a readable
   transcript would have left Working standing. No idle notice followed within 80 s.
 - **A plain shell reads Ready while a silent command runs**, such as `sleep`, and Working for
   2.5 s when its prompt comes back.
 
-## Observed
+## Observed 2026-12-01
 
-How: on 2026-12-01 a scratch script started the board server on a spare port with a throwaway
+Every row below was observed on that date. How: a scratch script started the board server on a spare port with a throwaway
 `WHEELHOUSE_DATA`, opened each console over `/ws/pty` in its own throwaway folder (never
-auto-approve), typed through `/api/pty/<id>/input` and `/stop`, and logged every change of
+the board's Auto-approve), typed through `/api/pty/<id>/input` and `/stop`, and logged every change of
 `status` and `ask` from `/api/sessions` (polled every 250 ms) and from `/ws/events`. A second
 headless terminal timed the menu's first frame, and a logging hook in each Claude folder timed
 every hook Claude fired.
@@ -89,7 +92,7 @@ asks) and allowed `sleep`, `seq`, `echo` and `printf`. Times are seconds from th
 | Claude Code | permission prompt, answered at 5 s | menu +3.6; Needs you +0.15 after the menu; answered at 5.0 s: Working 0.19 s later; no Notification | matches |
 | Claude Code | permission prompt, the profile's own settings (auto mode) | no menu: auto mode allowed the write. Working +0.00; Done +12.7; `idle_prompt` 60 s after Stop changed nothing | matches; no question to observe |
 | Claude Code | completion | Done in all 13 turns that ended, each within 0.04 s of the Stop hook | matches |
-| Claude Code | interruption | Esc 0.9 s into a foreground `sleep 20`: Working held 12 s until the console was closed; again 0.7 s in: Working held 80 s, no hook, no idle notice | **mismatch**: Working after Esc (Known limits) |
+| Claude Code | interruption | the Stop button (Esc) 0.9 s into a foreground `sleep 20`: Working held 12 s until the console was closed; again 0.7 s in: Working held 80 s, no hook, no idle notice | **mismatch**: Working after Stop (Known limits) |
 | Plain shell (zsh) | quiet work | `sleep 10`: Working while it echoes, Ready +2.6 while the sleep still runs; the prompt's return at +10.2: Working, Ready +12.7 | matches; estimated |
 | Plain shell | output burst | `seq 1 100000`: Working +0.00, Ready +2.8 | matches |
 | Plain shell | question | `read -p 'Continue? ' x` is a zsh error ("no coprocess"); zsh's own `read 'x?Continue? '` and a numbered menu printed with `printf`, each waiting for input: Working, then Ready +2.5, never Needs you; answering: Working, Ready +2.5 | matches: Needs you is not supported |

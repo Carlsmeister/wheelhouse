@@ -135,6 +135,20 @@ test('a hook-less turn interrupted with Esc ends idle, not done', async () => {
   await close(id, ws)
 })
 
+test('a hook-less turn interrupted with Ctrl+C ends idle, not done', async () => {
+  const id = 'hd-ctrlc'
+  const ws = await board.open(id)
+  await prompt(id, 'Long job. STAND_IN_REPLY')
+  assert.ok(await board.until(() => board.received(id).includes('STAND_IN_REPLY\r'), 8000), 'the prompt never went in')
+  key(ws, '\x03')
+  assert.ok(
+    await board.until(async () => count(await board.tail(id), 'BUILD FAILED') === 3 && (await statusOf(id)) === 'idle', 12000),
+    `the interrupted turn never settled to idle: ${statuses(id)}`,
+  )
+  assert.ok(!statuses(id).includes('done'), `an interrupted turn reached done: ${statuses(id)}`)
+  await close(id, ws)
+})
+
 test('a hook-less turn stopped from the board ends idle, not done', async () => {
   const id = 'hd-stop'
   const ws = await board.open(id)

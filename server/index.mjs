@@ -1365,9 +1365,9 @@ function attachPty(ws, q) {
     } else if (m.t === 'i' && typeof m.d === 'string') {
       s.pty.write(m.d)
       s.lastInputAt = Date.now()
-      // A Return that answers a question continues the turn it belongs to, not a new one; Esc interrupts it.
+      // A Return that answers a question continues the turn it belongs to, not a new one; Esc or Ctrl+C interrupts it.
       if (m.d === '\r' && !s.ask && s.agent.cmd && !s.agent.hooks) s.turn = true
-      if (m.d === '\x1b') s.turn = false
+      if (m.d === '\x1b' || m.d === '\x03') s.turn = false
       if (s.status === 'done') setStatus(s, 'idle')
       // Claude fires no hook when its question is answered or escaped in the terminal; its hooks set the next status.
       // Only a lone Return or Esc counts: a paste that carries Return answers nothing.

@@ -1,4 +1,6 @@
 // Thin client for the local server (server/index.mjs).
+import type { LimitsAgent } from './limits'
+
 const wsBase = () => `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}`
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
@@ -59,8 +61,14 @@ export type GitInfo = {
 // Tokens per local day as [input, output, cache reads + writes], from one agent's session logs.
 export type AgentUsage = { days: Record<string, [number, number, number]>; models: Record<string, number>; sessions: number; longestMs: number; first: string | null }
 export type Usage = { claude: AgentUsage; codex: AgentUsage; scannedAt: number }
-// What the CLI's own /usage screen shows: limits like "Current session 37% · Resets 1:49am".
-export type Limits = { at: number; limits: { title: string; pct: number; resets: string | null }[]; insights: { pct: number; text: string }[] }
+// One agent's plan limits, read from Claude's /usage screen or `codex app-server`; unavailable says why there are none.
+export type Limits = {
+  at: number
+  plan: string | null
+  limits: { title: string; pct: number; resets: string | null }[]
+  insights: { pct: number; text: string }[]
+  unavailable: { reason: 'trust' | 'signed-out' | 'no-plan'; detail: string; folder?: string } | null
+}
 
 // A repo scan in progress or waiting for review. step: 0 launch, 1 read the repo, 2 write facts, 3 wrap up.
 export type Fact = { kind: string; title: string; text: string }
@@ -124,7 +132,8 @@ export const api = {
     call<{ hash: string; subject: string; author: string; when: string; body: string; text: string; cut?: boolean }>('GET', `/api/git/show?cwd=${encodeURIComponent(cwd)}&hash=${hash}`),
   gitBranches: (cwd: string) => call<{ branches: string[] }>('GET', `/api/git/branches?cwd=${encodeURIComponent(cwd)}`),
   usage: () => call<Usage>('GET', '/api/usage'),
-  limits: (profile?: string, fresh?: boolean) => call<Limits>('GET', `/api/usage/limits?profile=${encodeURIComponent(profile ?? '')}${fresh ? '&fresh=1' : ''}`),
+  limits: (agent: LimitsAgent, profile?: string, fresh?: boolean) =>
+    call<Limits>('GET', `/api/usage/limits?agent=${agent}&profile=${encodeURIComponent(profile ?? '')}${fresh ? '&fresh=1' : ''}`),
   claudeSession: (sid: string) => call<{ exists: boolean }>('GET', `/api/claude-session/${sid}`),
   reveal: (cwd: string) => call('POST', '/api/reveal', { cwd }),
   scan: (cwd: string, agent: string) => call<Scan>('POST', '/api/scan', { cwd, agent }),

@@ -1,0 +1,15 @@
+{
+  "account": {
+    "type": "chatgpt",
+    "email": null,
+    "planType": "plus",
+    "workspaceName": null
+  },
+  "userId": null,
+  "requiresOpenaiAuth": true,
+  "workspaceRouting": {
+    "chatgptAccountId": "x",
+    "backendOrigin": "x",
+    "accountRoutingOverride": "x"
+  }
+}

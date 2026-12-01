@@ -4,28 +4,38 @@ import { ChartColumn, ChevronLeft, CircleUserRound, KeyRound, Pencil, Plus, Rota
 import { api, type AgentUsage, type Limits, type Usage } from '../api'
 import { useStore, type Profile, type UsageView } from '../store'
 import { AGENTS, agentById } from '../../shared/agents.js'
+import { ago, LIMITS_AGENTS, limitsNote, limitsStatus, settleLimits, startLimits, type LimitsAgent, type LimitsState } from '../limits'
 import { AgentGlyph, ClaudeMark } from './icons'
 
 // ---------- data shared by the top-bar pill and the panel ----------
 type Data = {
-  limits: Limits | null
-  limitsError: string | null
-  limitsBusy: boolean
+  limits: Record<LimitsAgent, LimitsState>
   tokens: Usage | null
   tokensBusy: boolean
 }
-export const useUsage = create<Data>(() => ({ limits: null, limitsError: null, limitsBusy: false, tokens: null, tokensBusy: false }))
+const unread = (profile = ''): LimitsState => ({ data: null, error: null, busy: false, profile })
+export const useUsage = create<Data>(() => ({ limits: { claude: unread(), codex: unread() }, tokens: null, tokensBusy: false }))
+const setLimits = (agent: LimitsAgent, f: (s: LimitsState) => LimitsState) => useUsage.setState((u) => ({ limits: { ...u.limits, [agent]: f(u.limits[agent]) } }))
 
-// The limits follow the account new Claude consoles start on.
+// Each agent's limits follow the account its new consoles start on.
 export function loadLimits(fresh = false) {
   const { settings, installed } = useStore.getState()
-  if (!installed.includes('claude') || useUsage.getState().limitsBusy) return
-  useUsage.setState({ limitsBusy: true })
-  api
-    .limits(settings.active?.claude, fresh)
-    .then((limits) => useUsage.setState({ limits, limitsError: null }))
-    .catch((e) => useUsage.setState({ limitsError: (e as Error).message }))
-    .finally(() => useUsage.setState({ limitsBusy: false }))
+  for (const agent of LIMITS_AGENTS) {
+    const profile = settings.active?.[agent] ?? ''
+    const now = useUsage.getState().limits[agent]
+    if (!installed.includes(agent) || (now.busy && now.profile === profile)) continue
+    setLimits(agent, (s) => startLimits(s, profile))
+    api.limits(agent, profile, fresh).then(
+      (data) => setLimits(agent, (s) => settleLimits(s, profile, { data })),
+      (e) => setLimits(agent, (s) => settleLimits(s, profile, { error: (e as Error).message })),
+    )
+  }
+}
+// A new account's limits start unread; a read still in flight for the old one settles into nothing.
+function switchLimits(agent: string, profile: string) {
+  if (!LIMITS_AGENTS.includes(agent as LimitsAgent)) return
+  setLimits(agent as LimitsAgent, () => unread(profile))
+  loadLimits()
 }
 export function loadTokens() {
   if (useUsage.getState().tokensBusy) return
@@ -47,10 +57,6 @@ const duration = (ms: number) => {
   const d = Math.floor(m / 1440)
   const h = Math.floor((m % 1440) / 60)
   return d ? `${d}d ${h}h ${m % 60}m` : h ? `${h}h ${m % 60}m` : `${m}m`
-}
-const ago = (t: number) => {
-  const s = Math.round((Date.now() - t) / 1000)
-  return s < 30 ? 'just now' : s < 3600 ? `${Math.round(s / 60)} min ago` : `${Math.round(s / 3600)} h ago`
 }
 const sum = (d: [number, number, number] | undefined) => (d ? d[0] + d[1] + d[2] : 0)
 
@@ -107,6 +113,7 @@ function AgentTabs({ ids, value, onPick }: { ids: string[]; value: string; onPic
 }
 
 // A Claude console that runs /usage itself, for the full screen with its own controls.
+// It waits for Claude's SessionStart hook, so nothing is typed before a trust question can be drawn.
 function openUsageConsole() {
   const s = useStore.getState()
   const id = s.addConsole('claude', s.viewCenter())
@@ -114,20 +121,35 @@ function openUsageConsole() {
   const t0 = Date.now()
   const tick = () => {
     const live = useStore.getState().live[id]
-    if (live?.status === 'idle') api.prompt(id, '/usage').catch(() => {})
-    else if (Date.now() - t0 < 30_000) setTimeout(tick, 400)
+    if (live?.started) api.prompt(id, '/usage').catch(() => {})
+    else if (Date.now() - t0 < 120_000) setTimeout(tick, 400)
   }
   tick()
+}
+
+// A Claude console in the limits probe's folder, on the account the limits were read from, where the user
+// answers Claude's own trust and sign-in questions. It sends nothing. profile '' is your sign-in, passed as is
+// so it overrides addConsole's fallback to the account active now, which may differ from the one read.
+function openSetupConsole(folder: string, profile: string) {
+  const s = useStore.getState()
+  s.addConsole('claude', s.viewCenter(), { cwd: folder, yolo: false, profile })
+  s.set({ modal: null, usageView: 'usage' })
+  s.notify("Answer Claude's own questions in the new console, then refresh the usage panel.")
 }
 
 function UsageView({ close }: { close: () => void }) {
   const installed = useStore((s) => s.installed)
   const agent = useStore((s) => s.usageAgent)
-  const { limits, limitsError, limitsBusy, tokens, tokensBusy } = useUsage()
+  const profiles = useStore((s) => s.settings.profiles)
+  const { limits, tokens, tokensBusy } = useUsage()
   const tabs = USAGE_AGENTS.filter((a) => installed.includes(a) || (tokens?.[a as keyof Usage] as AgentUsage | undefined)?.sessions)
   const shown = tabs.includes(agent) ? agent : tabs[0] ?? 'claude'
   const data = (tokens?.[shown as 'claude' | 'codex'] as AgentUsage | undefined) ?? null
-  const busy = limitsBusy || tokensBusy
+  const busy = tokensBusy || LIMITS_AGENTS.some((a) => limits[a].busy)
+  const state = (limits as Record<string, LimitsState | undefined>)[shown]
+  const account = state?.profile ? (profiles?.find((p) => p.id === state.profile)?.name ?? state.profile) : 'your sign-in'
+  // The token scan reads Claude's and Codex's logs alone.
+  const logged = shown === 'claude' || shown === 'codex'
   const color = agentById(shown)?.color ?? 'var(--accent)'
   return (
     <>
@@ -163,7 +185,10 @@ function UsageView({ close }: { close: () => void }) {
         <AgentTabs ids={tabs} value={shown} onPick={(usageAgent) => useStore.getState().set({ usageAgent })} />
       </Head>
       <div className="usage-body">
-        {shown === 'claude' && <PlanLimits limits={limits} error={limitsError} busy={limitsBusy} />}
+        <PlanLimits agent={shown} state={state} account={account} />
+        <div className="row" style={{ marginTop: 10 }}>
+          <span className="t">Tokens · this Mac's local session logs · not plan usage</span>
+        </div>
         {data && data.sessions > 0 ? (
           <>
             <Activity days={data.days} color={color} />
@@ -172,38 +197,70 @@ function UsageView({ close }: { close: () => void }) {
         ) : (
           !tokensBusy && (
             <div className="usage-empty">
-              {shown === 'claude' || shown === 'codex'
+              {logged
                 ? `No ${agentById(shown)?.name} sessions in the local logs yet.`
                 : `${agentById(shown)?.name} doesn't record token counts in its local logs, so there is nothing to show here.`}
             </div>
           )
         )}
-        {shown === 'claude' && limits && limits.insights.length > 0 && <Insights items={limits.insights} />}
+        {shown === 'claude' && !!state?.data?.insights.length && <Insights items={state.data.insights} />}
       </div>
       <div className="usage-foot">
         <AgentGlyph id={shown} size={13} />
         <span className="mono">
-          <b>{shown}</b> <span className="faint">›</span> {shown === 'claude' ? '/usage' : 'local session logs'}
+          <b>{shown}</b>
+          {logged && (
+            <>
+              {' '}
+              <span className="faint">›</span> local session logs
+            </>
+          )}
         </span>
         <span className="spacer" />
-        <span className="faint">{shown === 'claude' ? `your subscription · ${limitsBusy ? 'refreshing' : limits ? `updated ${ago(limits.at)}` : 'not read yet'}` : tokensBusy ? 'scanning' : 'scanned just now'}</span>
+        {logged && <span className="faint">{tokensBusy ? 'scanning…' : tokens ? `scanned ${ago(tokens.scannedAt)}` : 'not scanned yet'}</span>}
       </div>
     </>
   )
 }
 
-function PlanLimits({ limits, error, busy }: { limits: Limits | null; error: string | null; busy: boolean }) {
-  if (!limits)
-    return (
-      <div className="usage-session">
-        <Ring pct={0} />
-        <span>
-          <div className="t">Current session</div>
-          <div className="s">{busy ? 'Reading /usage from Claude…' : error ? `Plan limits unavailable: ${error}` : '—'}</div>
-        </span>
+// Each figure says where it came from and for which account; without figures, one sentence says why.
+function PlanLimits({ agent, state, account }: { agent: string; state: LimitsState | undefined; account: string }) {
+  const installed = useStore((s) => s.installed.includes(agent))
+  const plan = state?.data?.plan
+  const caption =
+    agent === 'claude'
+      ? `Plan limits · account-wide · ${account} · from claude /usage`
+      : agent === 'codex'
+        ? `Codex plan limits · account-wide · ${account}${plan ? ` (${plan})` : ''} · from codex app-server`
+        : 'Plan limits'
+  const note = limitsNote(agent, agentById(agent)?.name ?? agent, state, installed)
+  const folder = state?.data?.unavailable?.folder
+  return (
+    <>
+      <div className="row" style={{ marginTop: 10 }}>
+        <span className="t">{caption}</span>
+        {(agent === 'claude' || agent === 'codex') && installed && <span className="faint">{limitsStatus(state)}</span>}
       </div>
-    )
-  const [first, ...rest] = limits.limits
+      {note || !state?.data ? (
+        <div className="usage-empty">
+          <div>{note?.text}</div>
+          {note?.setup && folder && (
+            <span className="acct-row" style={{ display: 'contents' }}>
+              <button className="use" style={{ marginTop: 10 }} onClick={() => openSetupConsole(folder, state.profile)}>
+                Open the setup console
+              </button>
+            </span>
+          )}
+        </div>
+      ) : (
+        <Figures limits={state.data.limits} />
+      )}
+    </>
+  )
+}
+
+function Figures({ limits }: { limits: Limits['limits'] }) {
+  const [first, ...rest] = limits
   return (
     <>
       <div className="usage-session">
@@ -367,7 +424,7 @@ function AgentStats({ id, data }: { id: string; data: AgentUsage }) {
 function Insights({ items }: { items: Limits['insights'] }) {
   return (
     <div className="usage-insights">
-      <div className="section-label">Last 24h</div>
+      <div className="section-label">Last 24h · this Mac's sessions on this account · from claude /usage</div>
       <div className="faint" style={{ fontSize: 12.5, marginTop: 4 }}>
         these are independent characteristics of your usage, not a breakdown
       </div>
@@ -580,10 +637,7 @@ function AccountsView({ close }: { close: () => void }) {
     if (id) next[agent] = id
     else delete next[agent]
     patch({ active: next })
-    if (agent === 'claude') {
-      useUsage.setState({ limits: null, limitsError: null })
-      loadLimits()
-    }
+    switchLimits(agent, id ?? '')
     s.notify(`New ${label} consoles start on ${id ? profiles.find((p) => p.id === id)?.name : 'your sign-in'}`)
   }
   const openConsole = (p: Profile) => {
@@ -602,8 +656,10 @@ function AccountsView({ close }: { close: () => void }) {
   }
   const remove = (p: Profile) => {
     const next = { ...settings.active }
-    if (next[agent] === p.id) delete next[agent]
+    const inUse = next[agent] === p.id
+    if (inUse) delete next[agent]
     patch({ profiles: (settings.profiles ?? []).filter((x) => x.id !== p.id), active: next })
+    if (inUse) switchLimits(agent, '')
   }
   if (!choices.length)
     return (

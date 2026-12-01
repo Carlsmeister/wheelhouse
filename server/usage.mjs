@@ -1,11 +1,13 @@
-// Usage: the plan's limits as the CLI's own `/usage` screen shows them, and tokens per agent
-// from each agent's local session logs. Nothing leaves the machine.
+// Usage: plan limits as each CLI reports them (Claude's /usage screen, codex app-server), and tokens per
+// agent from each agent's local session logs. Wheelhouse calls no provider itself; the CLIs fetch their own limits.
 import { isMainThread, parentPort, Worker } from 'node:worker_threads'
 import fs from 'node:fs'
 import path from 'node:path'
 import readline from 'node:readline'
 import pty from 'node-pty'
 import headless from '@xterm/headless'
+import { parseAsk } from '../shared/prompts.js'
+import { readCodexLimits } from './codex-limits.mjs'
 
 const { Terminal } = headless
 const COLS = 110
@@ -222,10 +224,10 @@ export function createUsage({ dataDir, env, shell, claudeDirs, codexDirs, profil
     return running
   }
 
-  // ---------- plan limits from a hidden `claude` running /usage ----------
+  // ---------- plan limits: Claude's from a hidden `claude` running /usage, Codex's from codex app-server ----------
   // It starts in an empty folder of ours with no user or project settings, so none of the user's
   // hooks, plugins or MCP servers run, and no conversation is created (no prompt is sent).
-  const limitsCache = new Map() // profile -> { at, data }
+  const limitsCache = new Map() // `${agent}:${profile}` -> { at, plan, limits, insights, unavailable }
   const inflight = new Map()
   function readLimits(profile) {
     const dir = path.join(dataDir, 'usage-probe')
@@ -237,7 +239,7 @@ export function createUsage({ dataDir, env, shell, claudeDirs, codexDirs, profil
         cols: COLS,
         rows: ROWS,
         cwd: dir,
-        env: { ...env, ...profileEnv(profile), TERM_PROGRAM: 'wheelhouse' },
+        env: { ...env, ...profileEnv('claude', profile), TERM_PROGRAM: 'wheelhouse' },
       })
       let done = false
       let sent = false
@@ -263,8 +265,13 @@ export function createUsage({ dataDir, env, shell, claudeDirs, codexDirs, profil
       p.onExit(() => finish(new Error(sent ? 'claude closed before showing usage' : 'claude did not start')))
       const tick = setInterval(() => {
         const screen = screenOf(term)
-        if (/Do you trust the files|trust this folder/i.test(screen)) return finish(new Error('claude asks to trust its folder'))
-        if (/Select login method|Please run \/login|Not logged in|Let's get started|Choose the text style/i.test(screen)) return finish(new Error('this account is not signed in yet'))
+        if (/Do you trust the files|trust this folder/i.test(screen))
+          return finish(null, { limits: [], insights: [], unavailable: { reason: 'trust', folder: dir, detail: "Claude hasn't been trusted in Wheelhouse's usage folder on this account. Open the setup console and answer Claude's trust question yourself; Wheelhouse never answers it." } })
+        if (/Select login method|Please run \/login|Not logged in|Let's get started|Choose the text style/i.test(screen))
+          return finish(null, { limits: [], insights: [], unavailable: { reason: 'signed-out', folder: dir, detail: "Claude hasn't finished its sign-in or first-run setup on this account. Open the setup console, finish it there, then refresh." } })
+        // Typing /usage over a question would answer it.
+        const ask = !sent && parseAsk(screen)
+        if (ask) return finish(new Error(`claude is asking a question Wheelhouse does not answer: ${ask.question.split('\n')[0]}`))
         if (!sent && /❯/.test(screen)) {
           sent = true
           p.write('/usage')
@@ -280,17 +287,19 @@ export function createUsage({ dataDir, env, shell, claudeDirs, codexDirs, profil
       }, 500)
     })
   }
-  async function limits(profile, fresh) {
-    const key = profile || ''
+  async function limits(agent, profile, fresh) {
+    const key = `${agent}:${profile}`
     const hit = limitsCache.get(key)
     if (hit && !fresh && Date.now() - hit.at < 60_000) return hit
     if (!inflight.has(key))
       inflight.set(
         key,
-        readLimits(profile)
+        (agent === 'codex' ? readCodexLimits({ shell, env: { ...env, ...profileEnv('codex', profile) } }) : readLimits(profile))
           .then((data) => {
-            const entry = { at: Date.now(), ...data }
-            limitsCache.set(key, entry)
+            const entry = { at: Date.now(), plan: null, insights: [], unavailable: null, ...data }
+            // An unavailable read drops older figures: they no longer answer for this account.
+            if (entry.limits.length > 0) limitsCache.set(key, entry)
+            else limitsCache.delete(key)
             return entry
           })
           .finally(() => inflight.delete(key)),

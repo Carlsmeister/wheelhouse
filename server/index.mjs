@@ -879,7 +879,8 @@ const usage = createUsage({
   shell: SHELL,
   claudeDirs: claudeProjectDirs,
   codexDirs: () => [path.join(process.env.CODEX_HOME || path.join(os.homedir(), '.codex'), 'sessions'), ...profileDirs('sessions')],
-  profileEnv: (profile) => (profile && PROFILE.test(profile) ? { CLAUDE_CONFIG_DIR: path.join(PROFILES_DIR, profile) } : {}),
+  // Its only caller, the limits route, has already refused a profile failing PROFILE.
+  profileEnv: (agent, profile) => (profile ? { [agentById(agent).configEnv]: path.join(PROFILES_DIR, profile) } : {}),
 })
 
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.png': 'image/png', '.json': 'application/json' }
@@ -1221,8 +1222,12 @@ const server = http.createServer(async (req, res) => {
       }
     }
     if (route === 'usage' && id === 'limits') {
+      const agent = url.searchParams.get('agent') || 'claude'
+      const profile = url.searchParams.get('profile') || ''
+      if (agent !== 'claude' && agent !== 'codex') return json(res, 400, { error: `no plan limits for ${agent}` })
+      if (profile && !PROFILE.test(profile)) return json(res, 400, { error: `bad profile name: ${profile}` })
       try {
-        return json(res, 200, await usage.limits(url.searchParams.get('profile') || '', url.searchParams.get('fresh') === '1'))
+        return json(res, 200, await usage.limits(agent, profile, url.searchParams.get('fresh') === '1'))
       } catch (e) {
         return json(res, 502, { error: e.message })
       }

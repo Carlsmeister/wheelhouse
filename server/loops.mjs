@@ -9,12 +9,62 @@ import { writeDurable } from './durable.mjs'
 const FILE = path.join(process.env.WHEELHOUSE_DATA || path.join(os.homedir(), '.wheelhouse'), 'loops.json')
 const SHELL = process.env.SHELL || '/bin/zsh'
 const COOLDOWN_MS = 10_000
+const GRACE_MS = 5_000 // a hooked console's turn window outlives a settle with no prompt submit by this long
 export const TYPING_MS = 5_000 // no automatic prompt types into a console the user touched this recently
-const ECHO_MS = 2_000 // output right after a fire is the echo of our own instruction
 const MAX_TIMER = 2 ** 31 - 1 // setTimeout/setInterval treat anything larger as 1ms
 
 const shq = (v) => `'${String(v).replace(/'/g, `'\\''`)}'`
 const ANSI = /\x1b\[[0-9;?]*[ -/]*[@-~]/g
+
+export function validate(input) {
+  const instruction = String(input.instruction || '').slice(0, 8000)
+  if (!instruction.trim()) throw new Error('instruction required')
+  const t = input.trigger || {}
+  let trigger
+  if (t.type === 'schedule') {
+    if (!Number.isFinite(t.everyMs)) throw new Error('schedule needs everyMs')
+    trigger = { type: 'schedule', everyMs: Math.min(MAX_TIMER, Math.max(60_000, t.everyMs)) }
+  } else if (t.type === 'idle') {
+    trigger = { type: 'idle' }
+  } else if (t.type === 'output') {
+    const pattern = String(t.pattern || '')
+    if (!pattern) throw new Error('output trigger needs a pattern')
+    let re
+    try {
+      re = new RegExp(pattern, 'i')
+    } catch {
+      throw new Error('pattern is not a valid regular expression')
+    }
+    // The instruction can reappear in the console's output after its own turn (the agent quoting it, a redraw): a pattern it matches would re-fire the loop.
+    if (re.test(instruction)) throw new Error('pattern matches the instruction itself, so the loop would trigger itself')
+    trigger = { type: 'output', pattern }
+  } else throw new Error('trigger must be schedule, idle or output')
+  let target = {}
+  if (input.target?.ids !== undefined) {
+    const ids = input.target.ids
+    if (!Array.isArray(ids) || !ids.length || !ids.every((x) => typeof x === 'string')) throw new Error('pick at least one console')
+    target = { ids }
+  }
+  const s = input.stop || {}
+  const stop = {}
+  if (s.runs !== undefined) {
+    if (!Number.isInteger(s.runs) || s.runs < 1) throw new Error('stop.runs must be a positive whole number')
+    stop.runs = s.runs
+  }
+  if (s.timeMs !== undefined) {
+    if (!Number.isFinite(s.timeMs) || s.timeMs <= 0) throw new Error('stop.timeMs must be positive')
+    stop.timeMs = s.timeMs
+  }
+  if (s.goal) {
+    if (s.goal.type === 'command' && typeof s.goal.command === 'string' && s.goal.command.trim()) stop.goal = { type: 'command', command: s.goal.command }
+    else if (s.goal.type === 'judge' && typeof s.goal.text === 'string' && s.goal.text.trim()) stop.goal = { type: 'judge', text: s.goal.text }
+    else throw new Error('goal needs a command or a description')
+  }
+  // Off: the loop pauses while its consoles are on a workspace tab the user is not looking at.
+  const background = input.background !== false
+  const name = String(input.name || '').trim().slice(0, 80) || instruction.trim().split('\n')[0].slice(0, 48)
+  return { name, instruction, trigger, target, stop, background }
+}
 
 export function createLoops({ sessions, sendPrompt, broadcast, run }) {
   const loops = new Map()
@@ -26,13 +76,15 @@ export function createLoops({ sessions, sendPrompt, broadcast, run }) {
   const pending = new Set() // a prompt sent and not yet settled: it may be held behind a question
   const deferred = new Map() // trigger that landed in the cooldown or while the user was typing
   const pauses = new WeakMap() // loop -> times the user turned it off: a prompt sent before a pause is dropped
+  const windows = new Map() // `${loopId}:${sessionId}` -> { mark, sent, grace }: from a fire until the console settles after its prompt went in (hooked: after its own turn, or a grace past a submit-less settle)
 
   const keyOf = (loop, s) => `${loop.id}:${s.id}`
   const forget = (match) => {
-    for (const m of [lastFire, tails, deferred]) {
+    for (const m of [lastFire, tails, deferred, windows]) {
       for (const k of m.keys()) {
         if (!match(k)) continue
         if (m === deferred) clearTimeout(m.get(k))
+        if (m === windows) clearTimeout(m.get(k).grace)
         m.delete(k)
       }
     }
@@ -58,6 +110,18 @@ export function createLoops({ sessions, sendPrompt, broadcast, run }) {
   const targetsOf = (loop) => [...sessions.values()].filter((s) => targets(loop, s))
   const hiddenTargets = (loop) => [...sessions.values()].some((s) => mine(loop, s) && !targets(loop, s))
   const settled = (s) => s.status === 'idle' || s.status === 'done'
+  const close = (key) => {
+    clearTimeout(windows.get(key)?.grace)
+    windows.delete(key)
+  }
+  // Claude counts each prompt it takes (s.submits): a settle before any prompt was taken since the fire ends an earlier turn.
+  const endTurn = (key, s) => {
+    const w = windows.get(key)
+    if (!w?.sent || !settled(s)) return
+    if (!s.agent?.hooks || (s.submits || 0) > w.mark) return close(key)
+    // Claude can take the prompt with no submit (absorbed mid-turn, Esc on the queue, a local slash command).
+    w.grace ??= setTimeout(() => windows.get(key) === w && (s.submits || 0) <= w.mark && close(key), GRACE_MS)
+  }
 
   async function goalMet(loop, sample) {
     const goal = loop.stop?.goal
@@ -109,9 +173,24 @@ export function createLoops({ sessions, sendPrompt, broadcast, run }) {
         const key = keyOf(loop, s)
         lastFire.set(key, Date.now())
         tails.delete(key)
-        const sent = sendPrompt(s, loop.instruction, wanted) // added to pending after: a refused prompt throws first
+        const w = { mark: s.submits || 0, sent: false }
+        // Retaken at sendPrompt's last check before it types: a prompt taken ahead of ours then ends an earlier turn.
+        const wantedHere = () => {
+          const ok = wanted()
+          if (ok) w.mark = s.submits || 0
+          return ok
+        }
+        const sent = sendPrompt(s, loop.instruction, wantedHere) // added to pending after: a refused prompt throws first
         pending.add(key)
         sent.finally(() => pending.delete(key))
+        close(key) // a window this fire replaces takes its grace timer with it
+        windows.set(key, w)
+        sent.then((ok) => {
+          if (windows.get(key) !== w) return
+          if (!ok) return close(key)
+          w.sent = true
+          endTurn(key, s)
+        })
       }
       loop.runs = (loop.runs || 0) + 1
       loop.lastRunAt = Date.now()
@@ -167,56 +246,6 @@ export function createLoops({ sessions, sendPrompt, broadcast, run }) {
         broadcast({ type: 'loops', loops: list() })
       }, every),
     )
-  }
-
-  function validate(input) {
-    const instruction = String(input.instruction || '').slice(0, 8000)
-    if (!instruction.trim()) throw new Error('instruction required')
-    const t = input.trigger || {}
-    let trigger
-    if (t.type === 'schedule') {
-      if (!Number.isFinite(t.everyMs)) throw new Error('schedule needs everyMs')
-      trigger = { type: 'schedule', everyMs: Math.min(MAX_TIMER, Math.max(60_000, t.everyMs)) }
-    } else if (t.type === 'idle') {
-      trigger = { type: 'idle' }
-    } else if (t.type === 'output') {
-      const pattern = String(t.pattern || '')
-      if (!pattern) throw new Error('output trigger needs a pattern')
-      let re
-      try {
-        re = new RegExp(pattern, 'i')
-      } catch {
-        throw new Error('pattern is not a valid regular expression')
-      }
-      // The console echoes the instruction back: a pattern it matches would re-fire forever.
-      if (re.test(instruction)) throw new Error('pattern matches the instruction itself, so the loop would trigger itself')
-      trigger = { type: 'output', pattern }
-    } else throw new Error('trigger must be schedule, idle or output')
-    let target = {}
-    if (input.target?.ids !== undefined) {
-      const ids = input.target.ids
-      if (!Array.isArray(ids) || !ids.length || !ids.every((x) => typeof x === 'string')) throw new Error('pick at least one console')
-      target = { ids }
-    }
-    const s = input.stop || {}
-    const stop = {}
-    if (s.runs !== undefined) {
-      if (!Number.isInteger(s.runs) || s.runs < 1) throw new Error('stop.runs must be a positive whole number')
-      stop.runs = s.runs
-    }
-    if (s.timeMs !== undefined) {
-      if (!Number.isFinite(s.timeMs) || s.timeMs <= 0) throw new Error('stop.timeMs must be positive')
-      stop.timeMs = s.timeMs
-    }
-    if (s.goal) {
-      if (s.goal.type === 'command' && typeof s.goal.command === 'string' && s.goal.command.trim()) stop.goal = { type: 'command', command: s.goal.command }
-      else if (s.goal.type === 'judge' && typeof s.goal.text === 'string' && s.goal.text.trim()) stop.goal = { type: 'judge', text: s.goal.text }
-      else throw new Error('goal needs a command or a description')
-    }
-    // Off: the loop pauses while its consoles are on a workspace tab the user is not looking at.
-    const background = input.background !== false
-    const name = String(input.name || '').trim().slice(0, 80) || instruction.trim().split('\n')[0].slice(0, 48)
-    return { name, instruction, trigger, target, stop, background }
   }
 
   function add(input) {
@@ -298,6 +327,7 @@ export function createLoops({ sessions, sendPrompt, broadcast, run }) {
 
   function onStatus(s, status) {
     if (!settled(s)) return
+    for (const loop of loops.values()) endTurn(keyOf(loop, s), s)
     // A hooked agent goes done -> idle when the user types into it: that is not the agent finishing.
     if (s.agent?.hooks && status === 'idle' && Date.now() - (s.lastInputAt || 0) < 1000) return
     for (const loop of loops.values()) {
@@ -311,7 +341,7 @@ export function createLoops({ sessions, sendPrompt, broadcast, run }) {
     for (const loop of loops.values()) {
       if (!loop.active || loop.trigger?.type !== 'output' || !targets(loop, s)) continue
       const key = keyOf(loop, s)
-      if (Date.now() - (lastFire.get(key) || 0) < ECHO_MS) continue
+      if (windows.has(key)) continue
       const tail = ((tails.get(key) || '') + data).slice(-4000)
       tails.set(key, tail)
       let re

@@ -24,8 +24,8 @@ import {
 } from 'lucide-react'
 import { api, type Loop } from '../api'
 import { consoles, project, useStore, workspace } from '../store'
+import { TEMPLATES as LOOP_TEMPLATES, type LoopTemplate, type Trigger } from '../loopTemplates'
 
-type Trigger = 'schedule' | 'idle' | 'output'
 const INTERVALS: [string, number][] = [
   ['5 min', 5],
   ['10 min', 10],
@@ -37,65 +37,17 @@ const INTERVALS: [string, number][] = [
 // The stepper's stops, in minutes.
 const STEPS = [1, 2, 3, 5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 240, 360, 480, 720, 1440]
 
-type Template = { name: string; icon: React.ReactNode; about: string; instruction: string; trigger: Trigger; minutes?: number; pattern?: string }
-const TEMPLATES: Template[] = [
-  {
-    name: 'Progress check',
-    icon: <Activity size={15} />,
-    about: 'Every 15 min, each agent says what it got done, what comes next and what is in its way.',
-    instruction: 'Give a short progress report: what you finished since the last check, what you are doing next, and anything blocking you.',
-    trigger: 'schedule',
-    minutes: 15,
-  },
-  {
-    name: 'Keep them moving',
-    icon: <Footprints size={15} />,
-    about: 'When an agent goes idle, it picks up the next task, so the team never stalls.',
-    instruction: 'If your current task is done, pick up the next open task and keep going. If nothing is left, say so in one line.',
-    trigger: 'idle',
-  },
-  {
-    name: 'Build rescue',
-    icon: <Wrench size={15} />,
-    about: 'As soon as a console prints FAILED, that agent stops and fixes the failure first.',
-    instruction: 'The last command failed. Stop what you are doing, find the root cause of the failure and fix it before moving on.',
-    trigger: 'output',
-    pattern: 'FAILED',
-  },
-  {
-    name: 'Test watchdog',
-    icon: <ShieldCheck size={15} />,
-    about: 'Every 30 min the test suite runs, and anything failing gets fixed right there.',
-    instruction:
-      'Run the test suite. If anything fails, fix the root cause (not the test), run it again and commit the fix with a short message. If everything passes, reply only "ALL GREEN".',
-    trigger: 'schedule',
-    minutes: 30,
-  },
-  {
-    name: 'Commit checkpoint',
-    icon: <GitCommitVertical size={15} />,
-    about: 'Every 20 min the work in progress is committed with a clear message, so nothing gets lost.',
-    instruction: 'Commit your working changes now with a clear message that says what changed. Do not push.',
-    trigger: 'schedule',
-    minutes: 20,
-  },
-  {
-    name: 'Review sweep',
-    icon: <Search size={15} />,
-    about: 'Every 30 min the latest changes are checked for bugs and dead code, and fixed.',
-    instruction: 'Review the changes made since the last sweep for bugs, dead code and missed edge cases, and fix what you find.',
-    trigger: 'schedule',
-    minutes: 30,
-  },
-  {
-    name: 'Hourly standup',
-    icon: <AlarmClock size={15} />,
-    about: 'Once an hour, every agent writes a three-line standup: done, doing, blocked.',
-    instruction: 'Write a three-line standup: done, doing, blocked.',
-    trigger: 'schedule',
-    minutes: 60,
-  },
-]
+type Template = LoopTemplate & { icon: React.ReactNode }
+const ICONS: Record<string, React.ReactNode> = {
+  'Progress check': <Activity size={15} />,
+  'Keep them moving': <Footprints size={15} />,
+  'Build rescue': <Wrench size={15} />,
+  'Test watchdog': <ShieldCheck size={15} />,
+  'Commit checkpoint': <GitCommitVertical size={15} />,
+  'Review sweep': <Search size={15} />,
+  'Hourly standup': <AlarmClock size={15} />,
+}
+const TEMPLATES: Template[] = LOOP_TEMPLATES.map((t) => ({ ...t, icon: ICONS[t.name] }))
 
 const minutesLabel = (m: number) => (m % 60 === 0 ? `${m / 60} h` : `${m} min`)
 
@@ -183,7 +135,8 @@ export function useNow() {
 const describe = (l: Loop) => {
   const when = l.trigger.type === 'schedule' ? `Every ${minutesLabel(Math.round(l.trigger.everyMs / 60000))}` : l.trigger.type === 'idle' ? 'When an agent goes idle' : `When output contains “${l.trigger.pattern}”`
   const who = l.target?.ids ? `${l.target.ids.length} console${l.target.ids.length === 1 ? '' : 's'}` : 'All consoles'
-  const until = l.stop.goal ? (l.stop.goal.type === 'judge' ? 'until Claude calls it met' : `until \`${l.stop.goal.command}\` passes`) : l.stop.runs ? `for ${l.stop.runs} runs` : l.stop.timeMs ? `for ${Math.round(l.stop.timeMs / 3600000)} h` : null
+  // The server stops at whichever condition comes first, so name them all.
+  const until = [l.stop.goal && (l.stop.goal.type === 'judge' ? 'until Claude calls it met' : `until \`${l.stop.goal.command}\` passes`), l.stop.runs && `for ${l.stop.runs} runs`, l.stop.timeMs && `for ${Math.round(l.stop.timeMs / 3600000)} h`].filter(Boolean).join(' or ')
   return [when, who, until, l.background !== false ? 'background' : 'this tab only'].filter(Boolean).join(' · ')
 }
 
@@ -272,7 +225,7 @@ function LoopForm({ initial, template, onDone }: { initial?: Loop; template?: Te
   const [pattern, setPattern] = useState(initial?.trigger.type === 'output' ? initial.trigger.pattern : template?.pattern ?? '')
   const [pick, setPick] = useState(!!initial?.target?.ids)
   const [picked, setPicked] = useState<string[]>(initial?.target?.ids ?? [])
-  const [runsOn, setRunsOn] = useState(!!initial?.stop.runs)
+  const [runsOn, setRunsOn] = useState(initial ? !!initial.stop.runs : true)
   const [runs, setRuns] = useState(initial?.stop.runs ?? 10)
   const [timeOn, setTimeOn] = useState(!!initial?.stop.timeMs)
   const [hours, setHours] = useState(initial?.stop.timeMs ? initial.stop.timeMs / 3600000 : 2)
@@ -297,7 +250,8 @@ function LoopForm({ initial, template, onDone }: { initial?: Loop; template?: Te
   const targetCount = pick ? picked.length : all.length
   const when = trigger === 'schedule' ? `Every ${minutesLabel(minutes)}` : trigger === 'idle' ? 'Whenever a targeted agent goes idle' : `Whenever a console prints “${pattern || '…'}”`
   const who = pick ? `${picked.length} picked console${picked.length === 1 ? '' : 's'}` : 'every console on the board'
-  const until = goalOn && goal.trim() ? (goalType === 'judge' ? ', until Claude judges the goal met' : `, until \`${goal.trim()}\` passes`) : runsOn ? `, for ${runs} runs` : timeOn ? `, for ${hours} h` : ''
+  const stops = [goalOn && goal.trim() && (goalType === 'judge' ? 'until Claude judges the goal met' : `until \`${goal.trim()}\` passes`), runsOn && `for ${runs} runs`, timeOn && `for ${hours} h`].filter(Boolean)
+  const until = stops.length ? `, ${stops.join(' or ')}` : ''
   const rate =
     trigger === 'schedule'
       ? `≈ ${((60 / minutes) * Math.max(1, targetCount)).toFixed(1)} prompts/h across ${Math.max(1, targetCount)} console${targetCount === 1 ? '' : 's'}`

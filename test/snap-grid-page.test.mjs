@@ -78,7 +78,7 @@ async function openBoard(saved) {
   }
   b.close = async () => {
     await shut()
-    await rm(home, { recursive: true, force: true })
+    await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
   }
   b.restart = async () => {
     await shut()

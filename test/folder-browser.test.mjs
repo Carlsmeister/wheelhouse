@@ -41,6 +41,7 @@ async function openApp(board) {
   const close = async () => {
     await context?.close() // closes its pages
     await server?.stop()
+    // retries: a detached codex app-server the server started can still write <home>/.codex after it stops
     await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
   }
   try {

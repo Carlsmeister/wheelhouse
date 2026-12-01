@@ -224,7 +224,7 @@ function LoopForm({ initial, template, onDone }: { initial?: Loop; template?: Te
   const [pattern, setPattern] = useState(initial?.trigger.type === 'output' ? initial.trigger.pattern : template?.pattern ?? '')
   const [pick, setPick] = useState(!!initial?.target?.ids)
   const [picked, setPicked] = useState<string[]>(initial?.target?.ids ?? [])
-  const [runsOn, setRunsOn] = useState(!!initial?.stop.runs)
+  const [runsOn, setRunsOn] = useState(initial ? !!initial.stop.runs : true)
   const [runs, setRuns] = useState(initial?.stop.runs ?? 10)
   const [timeOn, setTimeOn] = useState(!!initial?.stop.timeMs)
   const [hours, setHours] = useState(initial?.stop.timeMs ? initial.stop.timeMs / 3600000 : 2)

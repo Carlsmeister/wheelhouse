@@ -55,7 +55,9 @@ or the agent's next signal sets the status.
 
 - **A question without a menu is never Needs you on an estimated agent.** The board reads only
   numbered or pointer menus off the screen. A question asked in prose reads as Working, then
-  Ready. Claude Code asks in prose too, and then its turn ends: Done, not Needs you.
+  Done when a turn is open, and that Done fires the console's wires, so a wire hands the work on
+  while the agent waits for an answer; with no turn open it reads as Working, then Ready.
+  Claude Code asks in prose too, and then its turn ends: Done, not Needs you.
 - **Claude Code's permission notice comes 6 s after its menu.** Measured twice: 6.02 s from the
   menu's first frame to the server applying the `permission_prompt` Notification. The screen
   reading sets Needs you about 0.15 s after the menu, so the card is right long before the

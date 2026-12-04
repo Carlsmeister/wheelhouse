@@ -7,8 +7,8 @@
 
 export const LINK_KINDS = ['handoff', 'review', 'forward', 'condition', 'context']
 
-/** A reviewer approves by putting APPROVED at the start of a line. @param {string} text */
-export const approved = (text) => /^\W*approved\b/im.test(text)
+/** A reviewer approves with a line whose only letters and digits spell APPROVED; anything else on the line (Markdown emphasis, a CLI's reply glyph, a full stop) only frames it. @param {string} text */
+export const approved = (text) => /^[^\p{L}\p{N}]*approved[^\p{L}\p{N}]*$/imu.test(text)
 
 /** Case-insensitive "contains"; an empty pattern never matches. @param {string} text @param {string} pattern */
 export const matches = (text, pattern) => !!pattern?.trim() && text.toLowerCase().includes(pattern.trim().toLowerCase())

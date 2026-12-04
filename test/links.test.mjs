@@ -2,11 +2,22 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { approved, linkMessage, matches } from '../shared/links.js'
 
-test('a reviewer approves only with APPROVED at the start of a line', () => {
+test('a reviewer approves only with a line that says APPROVED and nothing else', () => {
   assert.ok(approved('Looks good.\nAPPROVED'))
-  assert.ok(approved('**Approved** — ship it'))
+  assert.ok(approved('**APPROVED**'))
+  assert.ok(!approved('**Approved** — ship it'))
+  assert.ok(!approved('Approved items 1-3. Still broken: 4.'))
+  assert.ok(!approved('Approved, with nits'))
   assert.ok(!approved('Not approved yet: fix the tests'))
   assert.ok(!approved('1. rename the file\n2. add a test'))
+  assert.ok(!approved('不 approved')) // a letter outside ASCII is still a letter
+})
+
+test('APPROVED still counts inside the marks a CLI or Markdown draws around it', () => {
+  assert.ok(approved('✦ APPROVED')) // Gemini CLI draws every reply after '✦ '
+  assert.ok(approved('__approved__'))
+  assert.ok(approved('# APPROVED'))
+  assert.ok(approved('Fine.\r\nAPPROVED.\r\n'))
 })
 
 test('conditions match case-insensitively and never on an empty pattern', () => {

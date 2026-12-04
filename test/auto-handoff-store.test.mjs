@@ -7,11 +7,11 @@ useStore.getState().init()
 
 let clock = 0
 const WS = { 'another workspace': 'w-off', 'another project': 'w-q', 'the open workspace': 'w-open' }
-const consoleNode = (id, name) => ({ id, type: 'console', position: { x: 0, y: 0 }, data: { agent: 'claude', name, dot: '#888', cwd: '/p', epoch: 0 } })
-const session = (id) => ({ id, agent: 'claude', status: 'working', cwd: '/p', paused: false })
+const consoleNode = (id, name, agent) => ({ id, type: 'console', position: { x: 0, y: 0 }, data: { agent, name, dot: '#888', cwd: '/p', epoch: 0 } })
+const session = (id, agent) => ({ id, agent, status: 'working', cwd: '/p', paused: false })
 
 // A review wire from author to reviewer, placed by `where`; the open workspace is /p's w-open.
-function board(where, data = {}) {
+function board(where, data = {}, agent = 'claude') {
   handoffs.length = 0
   replies.length = 0
   clock = 0
@@ -20,13 +20,13 @@ function board(where, data = {}) {
     return {
       id,
       name: id,
-      nodes: here ? [consoleNode('author', 'Maya'), consoleNode('reviewer', 'Otto')] : [],
+      nodes: here ? [consoleNode('author', 'Maya', agent), consoleNode('reviewer', 'Otto', agent)] : [],
       edges: here ? [{ id: 'e-review', type: 'handoff', source: 'author', target: 'reviewer', data: { auto: true, kind: 'review', maxRounds: 2, ...data } }] : [],
     }
   }
   useStore.setState({
     active: '/p',
-    live: { author: session('author'), reviewer: session('reviewer') },
+    live: { author: session('author', agent), reviewer: session('reviewer', agent) },
     projects: [
       { path: '/p', name: 'p', workspaces: [ws('w-open'), ws('w-off')], activeWs: 'w-open', memories: [], openedAt: 0 },
       { path: '/q', name: 'q', workspaces: [ws('w-q')], activeWs: 'w-q', memories: [], openedAt: 0 },
@@ -78,6 +78,17 @@ test('a second tab whose review hand-offs come back duplicate stops the wire aft
   for (let round = 0; round < 2; round++) { await finish('author'); await finish('reviewer') }
   await finish('author') // the wire is off: this done hands nothing on
   assert.deepEqual(handoffs.map((h) => h.mode), ['review', 'feedback', 'review', 'feedback'])
+  assert.equal(edge().data.auto, false)
+  assert.equal(edge().data.rounds, 0)
+})
+
+// #15: a hook-less agent's Done is estimated from its output, and its wires follow the same rules.
+test("a review between hook-less agents sends each done's statusAt, counts a duplicate and stops after maxRounds", async () => {
+  const edge = board('another workspace', {}, 'gemini')
+  replies.push({ ok: true, sent: true }, { ok: true, duplicate: true }) // another tab sent the first feedback
+  for (let round = 0; round < 2; round++) { await finish('author'); await finish('reviewer') }
+  await finish('author') // the wire is off: this done hands nothing on
+  assert.deepEqual(handoffs.map((h) => [h.mode, h.at]), [['review', 1], ['feedback', 3], ['review', 5], ['feedback', 7]])
   assert.equal(edge().data.auto, false)
   assert.equal(edge().data.rounds, 0)
 })

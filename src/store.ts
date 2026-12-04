@@ -178,7 +178,7 @@ type S = {
   jumpTo: (id: string) => void
   connectConsoles: (source: string, target: string) => boolean
   toggleWire: (orch: string, target: string) => void
-  handoff: (from: string, to: string, mode?: LinkMode, pattern?: string, at?: number) => Promise<{ sent?: boolean; approved?: boolean } | undefined>
+  handoff: (from: string, to: string, mode?: LinkMode, pattern?: string, at?: number) => Promise<{ sent?: boolean; approved?: boolean; duplicate?: boolean } | undefined>
   setEdgeData: (id: string, patch: Partial<HandoffData>) => void
   addEdge: (edge: Edge) => void
   removeEdge: (id: string) => void
@@ -285,13 +285,15 @@ function autoHandoff(id: string, at?: number) {
       setEdgeIn(hit.ws.id, e.id, { reviewing: false })
       const rounds = (d.rounds ?? 0) + 1
       void s.handoff(id, e.source, 'feedback', undefined, at).then((r) => {
+        // duplicate: another open tab sent this feedback, so this tab counts the round too and both save the same wire.
+        const went = r?.sent || r?.duplicate
         if (r?.approved) {
           setEdgeIn(hit.ws.id, e.id, { rounds: 0 })
           s.notify(`${name(id)} approved ${name(e.source)}'s work`)
-        } else if (r?.sent && rounds >= (d.maxRounds ?? 3)) {
+        } else if (went && rounds >= (d.maxRounds ?? 3)) {
           setEdgeIn(hit.ws.id, e.id, { rounds: 0, auto: false })
           s.notify(`Review stopped after ${rounds} rounds: ${name(e.source)} has the last fixes, the rest is yours`)
-        } else if (r?.sent) setEdgeIn(hit.ws.id, e.id, { rounds })
+        } else if (went) setEdgeIn(hit.ws.id, e.id, { rounds })
       })
     }
   }

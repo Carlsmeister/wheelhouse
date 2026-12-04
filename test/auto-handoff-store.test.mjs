@@ -70,3 +70,14 @@ test('an automatic hand-off sends the statusAt of the done it acts on', async ()
   await finish('author'); await finish('reviewer') // done at 1, then at 3
   assert.deepEqual(handoffs.map((h) => [h.mode, h.at]), [['review', 1], ['feedback', 3]])
 })
+
+test('a second tab whose review hand-offs come back duplicate stops the wire after maxRounds', async () => {
+  const edge = board('another workspace')
+  // Another tab already sent each of these, so the server answers this tab duplicate.
+  for (let i = 0; i < 4; i++) replies.push({ ok: true, duplicate: true })
+  for (let round = 0; round < 2; round++) { await finish('author'); await finish('reviewer') }
+  await finish('author') // the wire is off: this done hands nothing on
+  assert.deepEqual(handoffs.map((h) => h.mode), ['review', 'feedback', 'review', 'feedback'])
+  assert.equal(edge().data.auto, false)
+  assert.equal(edge().data.rounds, 0)
+})

@@ -67,11 +67,11 @@ test('a hook-less console that prints on its own after its turn ends idle, not d
 test('a hook-less console that prints within two seconds of its estimated done goes back to working, then idle', async () => {
   const id = 'hd-early-late'
   const ws = await board.open(id)
-  // Lines at 1, 2 and 3 s set Done at about 5.5 s; the late line comes at 6 s.
-  await prompt(id, 'Check soon. STAND_IN_REPLY STAND_IN_LATE')
+  // The prompt's echo goes quiet at about 0 s, so Done lands at about 2.5 s; the line comes at 3.5 s, 1 s into the 2 s window.
+  await prompt(id, 'Check soon. STAND_IN_AFTER_DONE')
   assert.ok(await board.until(async () => (await statusOf(id)) === 'done', 12000), `never done: ${statuses(id)}`)
   assert.ok(
-    await board.until(async () => count(await board.tail(id), 'BUILD FAILED') === 4 && (await statusOf(id)) === 'idle', 12000),
+    await board.until(async () => count(await board.tail(id), 'BUILD FAILED') === 1 && (await statusOf(id)) === 'idle', 12000),
     `the late line never settled to idle: ${statuses(id)}`,
   )
   const all = statuses(id)

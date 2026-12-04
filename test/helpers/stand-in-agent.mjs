@@ -37,6 +37,8 @@ process.stdin.on('data', (chunk) => {
   const text = chunk.toString()
   if (text.includes('STAND_IN_REPLY')) for (const ms of [1000, 2000, 3000]) setTimeout(() => out('BUILD FAILED\\r\\n'), ms)
   if (text.includes('STAND_IN_LATE')) setTimeout(() => out('BUILD FAILED\\r\\n'), 6000)
+  // 1 s into the 2 s window after an estimated Done that lands at about 2.5 s.
+  if (text.includes('STAND_IN_AFTER_DONE')) setTimeout(() => out('BUILD FAILED\\r\\n'), 3500)
   // Output after a notice without typing after it: 'OSC_DONE STAND_IN_BURST' is one input, the notice then the lines.
   if (text.includes('STAND_IN_BURST')) for (let i = 1; i <= 20; i++) setTimeout(() => out('line ' + i + '\\r\\n'), i * 50)
   // A turn Codex starts by itself 3 s after 'OSC_DONE STAND_IN_NEXT_TURN', with no typing: its lines, then its notice.

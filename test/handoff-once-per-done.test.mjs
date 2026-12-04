@@ -65,6 +65,9 @@ test('a tab posting an older completion after a newer one hands off nothing', as
   const second = await post({ at: t })
   assert.equal(first.sent, true)
   assert.equal(second.duplicate, true)
+  assert.ok(await board.until(() => count('t-old-to') === 1, 15000), `arrivals: ${count('t-old-to')}`)
+  await sleep(1500)
+  assert.equal(count('t-old-to'), 1)
   await close()
 })
 

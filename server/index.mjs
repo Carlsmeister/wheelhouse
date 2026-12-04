@@ -48,6 +48,7 @@ const FLUSH_MS = 8 // output is sent in small batches: one message per chunk wou
 const HIGH_WATER = 512 * 1024
 const LOW_WATER = 128 * 1024
 const STALL_MS = 5000 // a page that stops answering must not freeze the agent for ever
+const DONE_REDRAW_MS = 2000 // how long a hook-less agent's notified Done ignores output: its end-of-turn redraw
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 // A first start takes the board over from vibeboard, if there is one.
@@ -164,7 +165,19 @@ function publishAsk(s, ask) {
   const fresh = ask && ask.id !== s.ask?.id
   s.ask = ask
   broadcast({ type: 'ask', id: s.id, ask })
-  if (fresh) setStatus(s, 'needs')
+  if (!fresh) return
+  s.unanswered = true
+  setStatus(s, 'needs')
+}
+
+// An OSC 9 notification from a CLI asked to send them (`notify` in the catalogue): an approval
+// request is a question, anything else ends the turn.
+function onNotice(s, text) {
+  if (/^\d;/.test(text)) return // an OSC 9;n sub-command, such as a progress report
+  if (text.startsWith('Approval requested') || text.startsWith('Codex wants to edit')) {
+    s.unanswered = true
+    setStatus(s, 'needs')
+  } else setStatus(s, 'done')
 }
 
 // Whether an automatic prompt waits behind a question in this console.
@@ -259,8 +272,11 @@ function commandFor(agent, { id, sessionId, resume, yolo, leadSecret, dirs = [] 
     const told = [leadSecret && LEAD_PROMPT, dirs.length && foldersPrompt(dirs)].filter(Boolean).join('\n\n')
     if (told) parts.push('--append-system-prompt', told)
     if (yolo) parts.push('--dangerously-skip-permissions')
-  } else if (agent.id === 'codex' && yolo) {
-    parts.push('--dangerously-bypass-approvals-and-sandbox')
+  } else if (agent.id === 'codex') {
+    // Codex's own per-run settings, asking it to announce approval requests and turn ends as OSC 9
+    // (read in spawnSession).
+    parts.push('-c', 'tui.notifications=["agent-turn-complete","approval-requested"]', '-c', 'tui.notification_method="osc9"', '-c', 'tui.notification_condition="always"')
+    if (yolo) parts.push('--dangerously-bypass-approvals-and-sandbox')
   }
   return parts.map(shq).join(' ')
 }
@@ -323,6 +339,13 @@ function spawnSession({ id, agentId, cwd, cols, rows, sessionId, resume, yolo, l
   const screen = new headless.Terminal({ cols: cols || 100, rows: rows || 30, scrollback: 0, allowProposedApi: true })
   // A lead's helpers skip permissions only when the lead does and the board asked for it too.
   const s = { id, agent, cwd: dir, yolo: !!yolo, lead: !!leadSecret, leadSecret, helpersYolo: !!(leadSecret && yolo && helpersYolo), profile, pty: p, screen, ask: null, activity: null, outbox: '', flushTimer: null, unacked: new Map(), paused_output: false, stallTimer: null, buf: '', status: 'idle', statusAt: Date.now(), clients: new Set(), paused: false, idleTimer: null, quietUntil: 0, lastInputAt: 0, lastOutputAt: 0, subagents: new Map(), turn: false, typed: false }
+  // The screen's parser reassembles a notification split across writes.
+  if (agent.notify) {
+    screen.parser.registerOscHandler(9, (text) => {
+      if (sessions.get(id) === s) onNotice(s, text)
+      return true
+    })
+  }
   p.onData((d) => {
     s.buf = s.buf.length + d.length > MAX_BUF ? (s.buf + d).slice(-MAX_BUF) : s.buf + d
     s.lastOutputAt = Date.now()
@@ -344,15 +367,18 @@ function spawnSession({ id, agentId, cwd, cols, rows, sessionId, resume, yolo, l
     // A repaint after a resize is not activity: it would flip status and re-match output triggers.
     if (Date.now() < s.quietUntil) return
     loops.onOutput(s, d)
-    // Agents without hooks: status from output activity. A question on screen stays `needs` while it
-    // is redrawn, and until it is answered. The first quiet after a turn started is an estimated Done,
-    // which later output takes back to Working.
+    // Agents without hooks: status from output activity. A question stays `needs` while it is redrawn,
+    // and until it is answered, even once a repaint hides its menu. A notified Done holds only through
+    // the redraw a CLI draws as its turn ends; output after that is a turn it started by itself. Without
+    // notices, the first quiet after a turn started is an estimated Done, which later output takes back
+    // to Working.
     if (!agent.hooks) {
-      if (!s.ask) setStatus(s, 'working')
+      const redraw = agent.notify && s.status === 'done' && Date.now() - s.statusAt < DONE_REDRAW_MS
+      if (!s.ask && !questionWaits(s) && !redraw) setStatus(s, 'working')
       clearTimeout(s.idleTimer)
       const settle = () => {
-        if (s.ask) return (s.idleTimer = setTimeout(settle, 2500))
-        setStatus(s, s.turn ? 'done' : 'idle')
+        if (s.ask || questionWaits(s)) return (s.idleTimer = setTimeout(settle, 2500))
+        if (s.status !== 'done') setStatus(s, s.turn && !agent.notify ? 'done' : 'idle')
         s.turn = false
       }
       s.idleTimer = setTimeout(settle, 2500)
@@ -448,6 +474,10 @@ const CONTROLS = /[\x00-\x08\x0b-\x1f\x7f-\x9f]/g
 // and until the user has stopped typing in the console.
 const HOLD_POLL_MS = 250
 const asking = (s) => !!s.ask || s.status === 'needs'
+// Needs you stands while its question is unanswered: output, the idle timer, a sub-agent's hook and
+// the idle notice never clear it.
+const answers = (s, d) => /^[\r\x03\x1b0-9]$/.test(d) || (!s.agent.hooks && /^[a-z]$/i.test(d))
+const questionWaits = (s) => s.status === 'needs' && !!s.unanswered
 const typing = (s) => Date.now() - s.lastInputAt < TYPING_MS
 // What the screen shows right now, before the 150 ms ask timer publishes it. A menu answered on the
 // board but left on screen does not count. A console that exits mid-read counts as asking, so no
@@ -486,6 +516,9 @@ function sendPrompt(s, raw, wanted = () => true) {
     writeTo(s, '\r')
     if (!s.agent.hooks) s.turn = true
     s.typed = false // its Return sends what was typed in the terminal too
+    // A hook-less Done would otherwise take this turn's first output for its redraw. Claude's
+    // UserPromptSubmit sets Working, and a slash command it runs locally leaves it as it was.
+    if (!s.agent.hooks && s.status === 'done') setStatus(s, 'working')
     await sleep(150)
     if (!s.agent.hooks || busy || text.includes('\n')) return true // a pasted block shows as "[Pasted text]", not as itself
     await sleep(SUBMIT_WAIT_MS)
@@ -960,6 +993,7 @@ const server = http.createServer(async (req, res) => {
       const s = sessions.get(id) // after the body: the console may have exited meanwhile
       if (s) {
         const idlePrompt = payload.notification_type === 'idle_prompt' || /waiting for your input/i.test(payload.message || '')
+        const question = !idlePrompt && [undefined, 'permission_prompt', 'elicitation_dialog'].includes(payload.notification_type)
         if (payload.transcript_path) s.transcript = String(payload.transcript_path)
         if (action === 'SessionStart') s.started = true // its TUI takes input now (helpers wait for this)
         if (action === 'UserPromptSubmit') s.submits = (s.submits || 0) + 1
@@ -968,16 +1002,20 @@ const server = http.createServer(async (req, res) => {
         else if (action !== 'PostToolUse') setActivity(s, null)
         touchConversation(s, action === 'SessionStart')
         if (action === 'Stop') setTimeout(() => sessions.get(s.id) === s && touchConversation(s), 1200)
-        if (action === 'UserPromptSubmit' || action === 'PreToolUse' || action === 'PostToolUse') setStatus(s, 'working')
+        if (action === 'UserPromptSubmit') setStatus(s, 'working')
+        else if ((action === 'PreToolUse' || action === 'PostToolUse') && !questionWaits(s)) setStatus(s, 'working')
         else if (action === 'Stop') {
           setStatus(s, 'done')
           settleSubagents(s)
         }
         // Auto-compact restarts the session mid-turn: the agent is still working.
         else if (action === 'SessionStart' && payload.source !== 'compact') setStatus(s, 'idle')
-        else if (action === 'Notification' && !idlePrompt) setStatus(s, 'needs')
+        else if (action === 'Notification' && question) {
+          s.unanswered = true
+          setStatus(s, 'needs')
+        }
         // Esc interrupts fire no Stop; the 60s idle notice is what unsticks "working".
-        else if (action === 'Notification' && s.status === 'working') {
+        else if (action === 'Notification' && idlePrompt && s.status === 'working') {
           setStatus(s, 'idle')
           settleSubagents(s)
         }
@@ -1042,7 +1080,9 @@ const server = http.createServer(async (req, res) => {
           }
           if (!asking(s)) setStatus(s, 'working') // not idle: that would let an idle loop type over this prompt
         } else {
-          writeTo(s, String(body.data ?? ''))
+          const data = String(body.data ?? '')
+          writeTo(s, data)
+          if (answers(s, data)) s.unanswered = false
           if (s.status === 'done') setStatus(s, 'idle')
         }
         return json(res, 200, { ok: true })
@@ -1066,6 +1106,7 @@ const server = http.createServer(async (req, res) => {
         }
         if (!now || now.id !== body.askId || now.selected !== index) return json(res, 409, { error: 'the question has changed' })
         writeTo(s, '\r')
+        s.unanswered = false
         s.answered = body.askId
         publishAsk(s, null)
         const refused = isRefusal(before.options[index].label)
@@ -1076,9 +1117,12 @@ const server = http.createServer(async (req, res) => {
       // Esc interrupts an agent, but Claude fires no hook for it: look for its note in the transcript,
       // or the console would keep saying "Running" until the 60s idle notice.
       if (action === 'stop') {
+        s.unanswered = false
         writeTo(s, '\x1b')
         s.turn = false // an interrupt ends a hook-less turn with no Done, as a typed Esc does
         if (s.agent.hooks) {
+          // Esc answers Claude's question, as it does typed in the terminal; its hooks set the next status.
+          if (s.status === 'needs') setStatus(s, 'idle')
           for (const ms of [1200, 3500]) {
             setTimeout(() => {
               if (sessions.get(s.id) !== s || s.status !== 'working' || conversationOf(s).at(-1)?.kind !== 'note') return
@@ -1383,6 +1427,7 @@ function attachPty(ws, q) {
       else if (m.d.startsWith('\x1b[200~')) s.typed = true // a bracketed paste: its newlines send nothing
       else if (m.d.includes('\r')) s.typed = false
       else if (RECALL.has(m.d) || (!m.d.startsWith('\x1b') && /[^\x00-\x1f\x7f]/.test(m.d))) s.typed = true
+      if (answers(s, m.d)) s.unanswered = false
       if (s.status === 'done') setStatus(s, 'idle')
       // Claude fires no hook when its question is answered or escaped in the terminal; its hooks set the next status.
       // Only a lone Return or Esc counts: a paste that carries Return answers nothing.

@@ -59,7 +59,7 @@ async function openBoard(saved) {
   const close = async () => {
     await context?.close() // closes its pages
     await server?.stop()
-    await rm(home, { recursive: true, force: true })
+    await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
   }
   try {
     await mkdir(path.dirname(file), { recursive: true })

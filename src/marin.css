@@ -86,25 +86,29 @@
 .wt-ports button.on i { box-shadow: none; }
 .command-pulse { filter: none; }
 
-/* Pulse means work in progress. console-in stays first: dropping it would replay the entrance whenever work stops. */
+/* Pulse means work in progress: its dots breathe over 2.6 s and the working card holds a still glow. Needs you never moves. */
 .console.working {
-  --ring: 0 0 #0000;
   border-color: color-mix(in srgb, var(--accent) 70%, transparent);
-  box-shadow: var(--ring), var(--shadow), var(--glow-soft);
-  animation: console-in 0.26s var(--spring) both, marin-breathe 2.6s ease-in-out infinite;
+  box-shadow: var(--shadow), var(--glow-soft);
+  animation: console-in 0.26s var(--spring) both;
 }
-/* Upstream's selected rule outranks .console.working; --ring carries the selection ring through the keyframes. */
 .react-flow__node.selected .console.working {
-  --ring: 0 0 0 1px var(--accent);
-  box-shadow: var(--ring), var(--shadow), var(--glow-soft);
+  box-shadow: 0 0 0 1px var(--accent), var(--shadow), var(--glow-soft);
 }
-@keyframes marin-breathe {
-  0%, 100% { box-shadow: var(--ring), var(--shadow), var(--glow-soft); }
-  50% { box-shadow: var(--ring), var(--shadow), 0 0 48px color-mix(in srgb, var(--accent) 48%, transparent); }
+.console.needs {
+  border-color: var(--needs);
+  box-shadow: 0 0 0 2px var(--needs), var(--shadow);
 }
+.react-flow__node.selected .console.needs {
+  border-color: var(--needs);
+  box-shadow: 0 0 0 2px var(--needs), 0 0 0 3px var(--accent), var(--shadow);
+}
+.console.needs .console-head { background: color-mix(in srgb, var(--needs) 14%, var(--panel-2)); }
+.status-pill.needs .dot, .simple-status.needs .dot { border-radius: 1px; transform: rotate(45deg); }
 
 @media (prefers-reduced-motion: reduce) {
-  .console.working, .commandbar .orb::before, .orch .orb::before, .status-pill.working .dot { animation: none; }
+  .console.working, .commandbar .orb::before, .orch .orb::before, .status-pill.working .dot,
+  .subagent .sa-dot, .handoff-pill .sa-dot, .simple-status.working .dot, .simple-steps li .dot { animation: none; }
 }
 
 /* On a primary button an agent mark (an <img>) takes its one-colour form in the button's --on-accent: near-black dark, white light.

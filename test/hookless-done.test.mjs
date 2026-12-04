@@ -63,6 +63,22 @@ test('a hook-less console that prints on its own after its turn ends idle, not d
   await close(id, ws)
 })
 
+// Only a notified Done (Codex) holds through a redraw; an estimated one is taken back by any output.
+test('a hook-less console that prints within two seconds of its estimated done goes back to working, then idle', async () => {
+  const id = 'hd-early-late'
+  const ws = await board.open(id)
+  // Lines at 1, 2 and 3 s set Done at about 5.5 s; the late line comes at 6 s.
+  await prompt(id, 'Check soon. STAND_IN_REPLY STAND_IN_LATE')
+  assert.ok(await board.until(async () => (await statusOf(id)) === 'done', 12000), `never done: ${statuses(id)}`)
+  assert.ok(
+    await board.until(async () => count(await board.tail(id), 'BUILD FAILED') === 4 && (await statusOf(id)) === 'idle', 12000),
+    `the late line never settled to idle: ${statuses(id)}`,
+  )
+  const all = statuses(id)
+  assert.deepEqual(all.slice(all.indexOf('done') + 1), ['working', 'idle'])
+  await close(id, ws)
+})
+
 test('a hook-less console that shows a question after a prompt stays needs until it is answered', async () => {
   const id = 'hd-ask'
   const ws = await board.open(id)

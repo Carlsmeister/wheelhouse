@@ -328,8 +328,9 @@ export function createLoops({ sessions, sendPrompt, broadcast, run }) {
   function onStatus(s, status, prev) {
     if (!settled(s)) return
     for (const loop of loops.values()) endTurn(keyOf(loop, s), s)
-    // A done -> idle the user's typing causes is not the agent finishing, for any agent.
-    if ((s.agent?.hooks || prev === 'done') && status === 'idle' && Date.now() - (s.lastInputAt || 0) < 1000) return
+    // A done -> idle the user's typing causes is not the agent finishing: for a signalled agent (hooks or
+    // notifications), and for any agent leaving a Done.
+    if ((s.agent?.hooks || s.agent?.notify || prev === 'done') && status === 'idle' && Date.now() - (s.lastInputAt || 0) < 1000) return
     for (const loop of loops.values()) {
       if (!loop.active || loop.trigger?.type !== 'idle' || !mine(loop, s)) continue
       if (targets(loop, s)) trigger(loop, s)

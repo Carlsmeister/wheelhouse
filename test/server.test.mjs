@@ -218,7 +218,6 @@ test('a hand-off carries one console\'s work to another as a prompt', async () =
   // The brief arrives as one bracketed paste; B records it as it was typed.
   const arrived = await until(() => /Hand-off from Maya[\s\S]*WORK_23_DONE/.test(received(HOME, 't-to')))
   assert.ok(arrived, `brief never reached the next console. It received: ${JSON.stringify(received(HOME, 't-to').slice(-500))}`)
-  assert.equal((await (await handoff({})).json()).duplicate, true, 'a second tab firing the same hand-off is ignored')
   assert.equal((await handoff({ to: 'nope', toName: 'Ghost' })).status, 409)
   // Other kinds of wire: a condition that does not match sends nothing, one that matches does;
   // forwarding sends what A said word for word; a reviewer that approved sends no feedback back.

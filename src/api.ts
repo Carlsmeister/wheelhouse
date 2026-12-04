@@ -145,7 +145,7 @@ export const api = {
   diagram: (cwd: string, agent: string, focus = '') => call<DiagramJob>('POST', '/api/diagram', { cwd, agent, focus }),
   clearDiagram: (cwd: string) => call('DELETE', `/api/diagram?cwd=${encodeURIComponent(cwd)}`),
   plan: (command: string, board: unknown) => call<{ reply: string; actions: import('./planner').PlanAction[] }>('POST', '/api/plan', { command, board }),
-  handoff: (body: { from: string; to: string; fromName: string; toName: string; role?: string; mode?: LinkMode; pattern?: string }) =>
+  handoff: (body: { from: string; to: string; fromName: string; toName: string; role?: string; mode?: LinkMode; pattern?: string; at?: number }) =>
     call<{ ok: boolean; duplicate?: boolean; sent?: boolean; approved?: boolean }>('POST', '/api/handoff', body),
   addLoop: (loop: Partial<Loop>) => call<Loop>('POST', '/api/loops', loop),
   updateLoop: (id: string, loop: Partial<Loop>) => call<Loop>('PUT', `/api/loops/${id}`, loop),

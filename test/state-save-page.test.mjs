@@ -154,12 +154,12 @@ test('a stale save while the page is hidden shows its notice once the page is vi
 test('an oversize board gets the too-large notice with its size, and is not retried', async () => {
   const b = await openBoard({ ...BOARD, settings: { ...BOARD.settings, note: 'å'.repeat(11 * 1024 * 1024) } }) // 22 MB of UTF-8, 11 M characters
   try {
+    // Watched in the page from before the click: the 22 MB upload's events can reach the test after the notice's 2.6 s are up.
+    const notice = b.page.waitForFunction(() => [...document.querySelectorAll('.toast')].find((t) => t.checkVisibility() && t.textContent.includes('too large to save'))?.textContent)
     const refused = putResponse(b)
     await toggle(b).click()
     await refused
-    const toast = b.page.locator('.toast').filter({ hasText: 'too large to save' })
-    await toast.waitFor()
-    assert.equal(await toast.textContent(), 'Your board is too large to save: it is 22.0 MB. Pasted images make a board this large; remove some and it saves again.')
+    assert.equal(await (await notice).jsonValue(), 'Your board is too large to save: it is 22.0 MB. Pasted images make a board this large; remove some and it saves again.')
     await pause(5000) // past the first backoff retry, 2 s, of a failed save
     assert.equal(sent(b).length, 1) // requests, not responses: a retried 22 MB upload may still be in flight
     assert.deepEqual(puts(b).map((r) => r.status), [413])

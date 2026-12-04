@@ -661,6 +661,15 @@ function transcriptTail(file, bytes = 2 * 1024 * 1024) {
   }
 }
 
+// A Stop hook can fire before Claude's final reply reaches the transcript, so a hand-off waits for it.
+const REPLY_WAIT_MS = 3000
+async function replyLanded(s) {
+  const file = transcriptFile(s)
+  if (!file) return
+  const start = Date.now()
+  while (!readTranscript(transcriptTail(file)).lastReply && Date.now() - start < REPLY_WAIT_MS) await sleep(200)
+}
+
 function conversationOf(s) {
   const file = transcriptFile(s)
   if (!file) return []
@@ -683,7 +692,7 @@ function contextOf(s) {
 function conversationText(s, max = 15000) {
   const file = transcriptFile(s)
   if (file) {
-    const { lines, lastReply } = readTranscript(fs.readFileSync(file, 'utf8').split('\n').slice(-400).join('\n'))
+    const { lines, lastReply } = readTranscript(transcriptTail(file).split('\n').slice(-400).join('\n'))
     if (lines.length) return { context: lines.join('\n').slice(-max), lastReply: lastReply.slice(0, 6000) }
   }
   return { context: s.buf.replace(ANSI, '').replace(/\n{3,}/g, '\n\n').slice(-max), lastReply: '' }
@@ -1034,6 +1043,7 @@ const server = http.createServer(async (req, res) => {
       if (!to) return json(res, 409, { error: `${toName} is not running` })
       if (from === to) return json(res, 400, { error: 'an agent cannot hand off to itself' })
       const mode = ['brief', 'reply', 'review', 'feedback', 'context'].includes(body.mode) ? body.mode : 'brief'
+      await replyLanded(from)
       // Forwarding and conditions look at what A said last: Claude's transcript reply, or its screen.
       const said = () => {
         const { context, lastReply } = conversationText(from)

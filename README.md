@@ -127,7 +127,7 @@ every member runs your default agent, and its role travels with each hand-off it
 
 - **Run many agents at once**, each in a real terminal, with your own `PATH` and sign-ins.
 - **Orchestrate them.** Wires pass work from one agent to the next:
-  - *when done*: the first one's work goes on when it finishes;
+  - *when done*: the first one's work goes on when it finishes (for agents with neither hooks nor notices, an estimate; see below);
   - *every reply*: each reply is forwarded;
   - *only if*: the work goes on only if a pattern appears;
   - *review*: the second one checks until it says APPROVED;
@@ -209,15 +209,17 @@ Claude Code · Codex · Gemini CLI · Aider · Cursor CLI · Qwen Code · OpenCo
 Copilot CLI · Droid · Crush · Kimi CLI · Auggie · Cline · Kilo Code · Codebuff · Continue, and a plain shell.
 Wheelhouse runs whichever of them are installed and on your `PATH`.
 
-|                                                  | **Claude Code**       | **Other agents**     |
-| ------------------------------------------------ | --------------------- | -------------------- |
-| Real terminal, groups, wires, loops, command bar | yes                   | yes                  |
-| Buttons for the questions it asks                | yes                   | when it draws a menu |
-| Working / Needs you / Done                       | exact, from its hooks | Working and Needs you estimated from its output; Done not detected yet (#15). Codex signals Needs you and Done, by notices modelled, not captured from real Codex, so unverified. A plain shell: Working and Ready only, estimated ([docs/status.md](docs/status.md)) |
-| Conversation in the simple view, context gauge   | yes                   | not yet              |
-| Connected folders                                | yes (`--add-dir`)     | tell it the path     |
-| Resume, lead and helpers                         | yes                   | not yet              |
-| A second account                                 | yes                   | Codex                |
+|                                                  | **Claude Code**       | **Other agents**                |
+| ------------------------------------------------ | --------------------- | ------------------------------- |
+| Real terminal, groups, wires, loops, command bar | yes                   | yes                             |
+| Buttons for the questions it asks                | yes                   | when it draws a menu            |
+| Working / Needs you / Done                       | exact, from its hooks | from its output; Done estimated. Codex signals Needs you and Done, by notices modelled, not captured from real Codex, so unverified. A plain shell: Working and Ready only ([docs/status.md](docs/status.md)) |
+| Conversation in the simple view, context gauge   | yes                   | not yet                         |
+| Connected folders                                | yes (`--add-dir`)     | tell it the path                |
+| Resume, lead and helpers                         | yes                   | not yet                         |
+| A second account                                 | yes                   | Codex                           |
+
+For agents with neither hooks nor notices, Done is an estimate: the first 2.5 s of quiet after a prompt from Wheelhouse, or after a Return pressed on its own in their terminal with no question on screen, when text was typed or pasted there, or an earlier prompt recalled with Up or Down, since the last Return, Esc or Ctrl+C. Wheelhouse does not read the input line: a Return after Backspace erased the text still starts a turn, and a paste that carries its own Return without brackets starts none. A longer pause mid-turn ends it early, and a wire from that agent fires then. The real end of that turn then shows Idle and fires no wire, unless a prompt or a typed Return started a new turn in the meantime, so the work can be handed off part-way. Esc or Ctrl+C typed in its terminal ends a turn without Done, and a plain shell never shows Done. Codex's Done comes from its turn-complete notice instead. Every agent's Done, exact or estimated, fires its wires.
 
 ## Why Wheelhouse?
 

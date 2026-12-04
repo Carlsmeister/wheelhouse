@@ -24,9 +24,11 @@ test('only paused and stopped are exact for an unknown agent', () => {
   assert.deepEqual(exactOnes(undefined), ['paused', 'stopped'])
 })
 
-// Wire firing for agents without hooks is #15's: a Codex Done must not hand work on by itself.
-test('the catalogue lets only hooked agents fire wires: Claude yes, Codex and an unknown agent no', () => {
+// Every agent's Done fires its wires, exact or estimated; a plain shell never reaches Done.
+test('the catalogue lets every agent with a command fire wires: Claude, Codex and Gemini yes, the plain shell and an unknown agent no', () => {
   assert.equal(firesWires(agentById('claude')), true)
-  assert.equal(firesWires(agentById('codex')), false)
+  assert.equal(firesWires(agentById('codex')), true)
+  assert.equal(firesWires(agentById('gemini')), true)
+  assert.equal(firesWires(agentById('shell')), false)
   assert.equal(firesWires(undefined), false)
 })

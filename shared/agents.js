@@ -31,6 +31,6 @@ export const agentById = (id) => AGENTS.find((a) => a.id === id)
 export const exactStatus = (agent, status) =>
   status === 'paused' || status === 'stopped' || !!agent?.hooks || (!!agent?.notify && (status === 'needs' || status === 'done'))
 
-// Whether a console's Done fires its automatic wires. Only hooked agents, as before Codex had a Done:
-// wire firing for the others is #15's.
-export const firesWires = (agent) => !!agent?.hooks
+// Whether a console's Done fires its automatic wires: every agent with a command, its Done exact
+// (hooks, notices) or estimated (docs/status.md). A plain shell never reaches Done.
+export const firesWires = (agent) => !!agent?.cmd

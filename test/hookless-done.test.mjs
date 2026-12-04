@@ -114,11 +114,12 @@ test('a plain shell that runs a command and goes quiet reaches idle, never done'
   // Past the attach's quiet second, in which output sets no status.
   await sleep(1500)
   assert.ok(await board.until(async () => (await statusOf(id)) === 'idle', 8000), `never idle: ${statuses(id)}`)
-  key(ws, 'echo SHELL_QUIET')
+  // zsh draws the typed line with cursor moves (a wrap splits it), so only the output proves the command ran.
+  key(ws, 'echo SHELL_$((6*7))')
   key(ws, '\r')
   assert.ok(
-    await board.until(async () => count(await board.tail(id), 'SHELL_QUIET') >= 2 && statuses(id).includes('working') && (await statusOf(id)) === 'idle', 10000),
-    `the command never settled to idle: ${statuses(id)}`,
+    await board.until(async () => (await board.tail(id)).includes('SHELL_42') && statuses(id).includes('working') && (await statusOf(id)) === 'idle', 10000),
+    `the command never settled to idle: ${statuses(id)}; tail ${JSON.stringify((await board.tail(id)).slice(-300))}`,
   )
   assert.ok(statuses(id).includes('working'), "the shell's output was not counted")
   assert.ok(!statuses(id).includes('done'), `a plain shell reached done: ${statuses(id)}`)

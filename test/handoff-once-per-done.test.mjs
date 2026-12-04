@@ -61,8 +61,9 @@ test('one completion posted twice, as two open tabs do, hands off once', async (
 test('a tab posting an older completion after a newer one hands off nothing', async () => {
   const { post, close } = await pair('t-old-from', 't-old-to')
   const t = Date.now()
-  await post({ at: t + 5000 })
+  const first = await post({ at: t + 5000 })
   const second = await post({ at: t })
+  assert.equal(first.sent, true)
   assert.equal(second.duplicate, true)
   await close()
 })

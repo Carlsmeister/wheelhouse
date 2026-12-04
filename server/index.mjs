@@ -702,7 +702,7 @@ async function handoffBrief(s) {
   }
 }
 
-const recentHandoffs = new Map() // `${from}>${to}:${mode}` -> statusAt of the last done handed off: two open tabs acting on one done hand off once
+const recentHandoffs = new Map() // `${from}>${to}:${mode}` -> the statusAt of the last done a hand-off was started for, per from>to:mode: two open tabs acting on one done hand off once
 
 // The model may wrap its JSON in prose or a ```json fence.
 function parseJSON(text) {

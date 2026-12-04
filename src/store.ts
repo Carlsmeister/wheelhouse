@@ -249,6 +249,18 @@ function refuseShell(id: string) {
   return true
 }
 
+// Patches a wire in its own workspace, which may not be on screen (setEdgeData reaches the open one only).
+function setEdgeIn(wsId: string, edgeId: string, patch: Partial<HandoffData>) {
+  useStore.setState((st) => ({
+    projects: st.projects.map((p) => ({
+      ...p,
+      workspaces: p.workspaces.map((w) =>
+        w.id !== wsId ? w : { ...w, edges: w.edges.map((e) => (e.id === edgeId ? { ...e, data: { ...e.data, ...patch } } : e)) },
+      ),
+    })),
+  }))
+}
+
 // A console just finished: every automatic wire leaving it hands its work on (hooked agents only, see firesWires).
 // A reviewer's verdict decides the next round: approved ends it, fixes go back to the author, and after
 // `maxRounds` the loop stops and hands over to you.
@@ -264,20 +276,20 @@ function autoHandoff(id: string) {
     const d = (e.data ?? { auto: true }) as HandoffData
     const kind = d.kind ?? 'handoff'
     if (e.source === id && d.auto && kind !== 'context') {
-      if (kind === 'review') s.setEdgeData(e.id, { reviewing: true })
+      if (kind === 'review') setEdgeIn(hit.ws.id, e.id, { reviewing: true })
       s.handoff(id, e.target, LINK_MODE[kind], kind === 'condition' ? d.pattern : undefined)
     }
     if (e.target === id && kind === 'review' && d.reviewing) {
-      s.setEdgeData(e.id, { reviewing: false })
+      setEdgeIn(hit.ws.id, e.id, { reviewing: false })
       const rounds = (d.rounds ?? 0) + 1
       void s.handoff(id, e.source, 'feedback').then((r) => {
         if (r?.approved) {
-          s.setEdgeData(e.id, { rounds: 0 })
+          setEdgeIn(hit.ws.id, e.id, { rounds: 0 })
           s.notify(`${name(id)} approved ${name(e.source)}'s work`)
         } else if (r?.sent && rounds >= (d.maxRounds ?? 3)) {
-          s.setEdgeData(e.id, { rounds: 0, auto: false })
+          setEdgeIn(hit.ws.id, e.id, { rounds: 0, auto: false })
           s.notify(`Review stopped after ${rounds} rounds: ${name(e.source)} has the last fixes, the rest is yours`)
-        } else if (r?.sent) s.setEdgeData(e.id, { rounds })
+        } else if (r?.sent) setEdgeIn(hit.ws.id, e.id, { rounds })
       })
     }
   }

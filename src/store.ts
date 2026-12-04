@@ -249,7 +249,7 @@ function refuseShell(id: string) {
   return true
 }
 
-// A console just finished: every automatic wire leaving it hands its work on (hooked agents only, see firesWires).
+// A console just finished: every automatic wire leaving it hands its work on (any agent with a command, see firesWires).
 // A reviewer's verdict decides the next round: approved ends it, fixes go back to the author, and after
 // `maxRounds` the loop stops and hands over to you.
 // ponytail: wire state is patched on the open workspace only; a review running on a tab you are not

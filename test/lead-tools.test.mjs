@@ -213,6 +213,12 @@ test('a lead creates a helper that runs an agent CLI, gives it work and gets its
   assert.deepEqual([helper?.parent, helper?.name, helper?.agent, helper?.yolo], ['l-y', 'Echo', 'codex', false], 'the board is told where to draw it')
   assert.ok(!(await argv(helper.id)).includes('--dangerously-bypass-approvals-and-sandbox'), 'a YOLO lead alone does not make its helpers YOLO')
   assert.match((await call(P, 'wait_for_helpers', { timeout_seconds: 15 })).content[0].text, /^Echo: idle[\s\S]*PONG_42/)
+
+  // A helper with neither hooks nor notices has only the estimated Done, which the helper reports as finished.
+  const plain = await call(P, 'create_helper', { name: 'Plain', task: 'ping', agent: 'gemini' })
+  assert.ok(!plain.isError, plain.content[0].text)
+  const plainHelper = feed.seen.find((e) => e.type === 'helper' && e.name === 'Plain')
+  assert.match((await call(P, 'wait_for_helpers', { timeout_seconds: 15 })).content[0].text, /Plain: finished/)
   assert.ok((await call(P, 'message_helper', { name: 'Nobody', text: 'hi' })).isError)
   assert.equal((await rpc(`/mcp/${helper.id}`, INITIALIZE)).status, 403)
 
@@ -229,7 +235,7 @@ test('a lead creates a helper that runs an agent CLI, gives it work and gets its
   const S = P.split('/')[3]
   for (const path of [`/mcp/${claudeHelper.id}`, `/mcp/${claudeHelper.id}/${S}`]) assert.equal((await rpc(path, INITIALIZE)).status, 403, path)
 
-  for (const id of [helper.id, claudeHelper.id, 'l-y']) await closeConsole(id)
+  for (const id of [helper.id, plainHelper.id, claudeHelper.id, 'l-y']) await closeConsole(id)
   await feed.close()
 })
 

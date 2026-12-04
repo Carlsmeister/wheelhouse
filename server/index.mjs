@@ -238,10 +238,11 @@ function publishSubagents(s) {
 
 function setStatus(s, status) {
   if (s.status === status) return
+  const prev = s.status
   s.status = status
   s.statusAt = Date.now()
   broadcast({ type: 'status', id: s.id, status, at: s.statusAt })
-  loops.onStatus(s, status)
+  loops.onStatus(s, status, prev)
 }
 
 // No `=` in the bare set: zsh expands a leading `=word` to a command path.
@@ -337,7 +338,7 @@ function spawnSession({ id, agentId, cwd, cols, rows, sessionId, resume, yolo, l
   })
   const screen = new headless.Terminal({ cols: cols || 100, rows: rows || 30, scrollback: 0, allowProposedApi: true })
   // A lead's helpers skip permissions only when the lead does and the board asked for it too.
-  const s = { id, agent, cwd: dir, yolo: !!yolo, lead: !!leadSecret, leadSecret, helpersYolo: !!(leadSecret && yolo && helpersYolo), profile, pty: p, screen, ask: null, activity: null, outbox: '', flushTimer: null, unacked: new Map(), paused_output: false, stallTimer: null, buf: '', status: 'idle', statusAt: Date.now(), clients: new Set(), paused: false, idleTimer: null, quietUntil: 0, lastInputAt: 0, lastOutputAt: 0, subagents: new Map() }
+  const s = { id, agent, cwd: dir, yolo: !!yolo, lead: !!leadSecret, leadSecret, helpersYolo: !!(leadSecret && yolo && helpersYolo), profile, pty: p, screen, ask: null, activity: null, outbox: '', flushTimer: null, unacked: new Map(), paused_output: false, stallTimer: null, buf: '', status: 'idle', statusAt: Date.now(), clients: new Set(), paused: false, idleTimer: null, quietUntil: 0, lastInputAt: 0, lastOutputAt: 0, subagents: new Map(), turn: false, typed: false }
   // The screen's parser reassembles a notification split across writes.
   if (agent.notify) {
     screen.parser.registerOscHandler(9, (text) => {
@@ -368,14 +369,17 @@ function spawnSession({ id, agentId, cwd, cols, rows, sessionId, resume, yolo, l
     loops.onOutput(s, d)
     // Agents without hooks: status from output activity. A question stays `needs` while it is redrawn,
     // and until it is answered, even once a repaint hides its menu. A notified Done holds only through
-    // the redraw a CLI draws as its turn ends; output after that is a turn it started by itself.
+    // the redraw a CLI draws as its turn ends; output after that is a turn it started by itself. Without
+    // notices, the first quiet after a turn started is an estimated Done, which later output takes back
+    // to Working.
     if (!agent.hooks) {
-      const redraw = s.status === 'done' && Date.now() - s.statusAt < DONE_REDRAW_MS
+      const redraw = agent.notify && s.status === 'done' && Date.now() - s.statusAt < DONE_REDRAW_MS
       if (!s.ask && !questionWaits(s) && !redraw) setStatus(s, 'working')
       clearTimeout(s.idleTimer)
       const settle = () => {
-        if (s.ask || questionWaits(s)) s.idleTimer = setTimeout(settle, 2500)
-        else if (s.status !== 'done') setStatus(s, 'idle')
+        if (s.ask || questionWaits(s)) return (s.idleTimer = setTimeout(settle, 2500))
+        if (s.status !== 'done') setStatus(s, s.turn && !agent.notify ? 'done' : 'idle')
+        s.turn = false
       }
       s.idleTimer = setTimeout(settle, 2500)
     }
@@ -510,6 +514,8 @@ function sendPrompt(s, raw, wanted = () => true) {
     await sleep(120)
     if (sessions.get(s.id) !== s || asking(s) || (await questionOnScreen(s))) return false
     writeTo(s, '\r')
+    if (!s.agent.hooks) s.turn = true
+    s.typed = false // its Return sends what was typed in the terminal too
     // A hook-less Done would otherwise take this turn's first output for its redraw. Claude's
     // UserPromptSubmit sets Working, and a slash command it runs locally leaves it as it was.
     if (!s.agent.hooks && s.status === 'done') setStatus(s, 'working')
@@ -1105,7 +1111,9 @@ const server = http.createServer(async (req, res) => {
         s.unanswered = false
         s.answered = body.askId
         publishAsk(s, null)
-        setStatus(s, isRefusal(before.options[index].label) ? 'idle' : 'working')
+        const refused = isRefusal(before.options[index].label)
+        if (refused) s.turn = false // a refusal ends a hook-less turn with no Done
+        setStatus(s, refused ? 'idle' : 'working')
         return json(res, 200, { ok: true })
       }
       // Esc interrupts an agent, but Claude fires no hook for it: look for its note in the transcript,
@@ -1113,6 +1121,7 @@ const server = http.createServer(async (req, res) => {
       if (action === 'stop') {
         s.unanswered = false
         writeTo(s, '\x1b')
+        s.turn = false // an interrupt ends a hook-less turn with no Done, as a typed Esc does
         if (s.agent.hooks) {
           // Esc answers Claude's question, as it does typed in the terminal; its hooks set the next status.
           if (s.status === 'needs') setStatus(s, 'idle')
@@ -1356,6 +1365,9 @@ function connectedFolders(raw) {
   }
 }
 
+// Up or Down in normal and application cursor mode: recalling an earlier prompt into the input.
+const RECALL = new Set(['\x1b[A', '\x1b[B', '\x1bOA', '\x1bOB'])
+
 function attachPty(ws, q) {
   const id = q.get('id')
   if (!id || !/^[\w-]{1,64}$/.test(id)) return ws.close()
@@ -1405,6 +1417,18 @@ function attachPty(ws, q) {
     } else if (m.t === 'i' && typeof m.d === 'string') {
       s.pty.write(m.d)
       s.lastInputAt = Date.now()
+      // Typed counts only text with a printable character, a paste, or Up or Down recalling a prompt; the
+      // terminal's own replies (focus, mouse, cursor reports) and keys like Backspace or Left leave it as it is.
+      // A lone Return with something typed since the last Return, Esc or Ctrl+C starts a turn, unless it answers
+      // a question: that continues the turn it belongs to. Every Return forgets what was typed; a Return inside
+      // an unbracketed paste starts no turn. Esc or Ctrl+C interrupts a turn.
+      if (m.d === '\r') {
+        if (s.typed && !s.ask && s.agent.cmd && !s.agent.hooks) s.turn = true
+        s.typed = false
+      } else if (m.d === '\x1b' || m.d === '\x03') s.turn = s.typed = false
+      else if (m.d.startsWith('\x1b[200~')) s.typed = true // a bracketed paste: its newlines send nothing
+      else if (m.d.includes('\r')) s.typed = false
+      else if (RECALL.has(m.d) || (!m.d.startsWith('\x1b') && /[^\x00-\x1f\x7f]/.test(m.d))) s.typed = true
       if (answers(s, m.d)) s.unanswered = false
       if (s.status === 'done') setStatus(s, 'idle')
       // Claude fires no hook when its question is answered or escaped in the terminal; its hooks set the next status.
@@ -1413,6 +1437,7 @@ function attachPty(ws, q) {
       // A lone Return in the terminal answers the question, as a click on the board does: a menu the
       // CLI leaves on screen no longer holds prompts. Arrow keys only move its pointer.
       if (s.ask && m.d === '\r') {
+        if (isRefusal(s.ask.options[s.ask.selected]?.label ?? '')) s.turn = false // a refusal ends a hook-less turn
         s.answered = s.ask.id
         publishAsk(s, null)
       }

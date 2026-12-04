@@ -9,6 +9,8 @@ import WebSocket from 'ws'
 import { startServerFixture } from './server-fixture.mjs'
 
 export const MENU = 'Do you want to proceed?\n❯ 1. Yes\n  2. No\n'
+// The pointer starts on a refusal, so answering it needs no arrow keys (the stand-in never moves it).
+export const REFUSAL_MENU = 'Do you want to proceed?\n❯ 1. No\n  2. Yes\n'
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url))
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -18,12 +20,13 @@ const STAND_IN = `#!${process.execPath}
 const fs = require('fs')
 const path = require('path')
 const MENU = ${JSON.stringify(MENU)}
+const REFUSAL_MENU = ${JSON.stringify(REFUSAL_MENU)}
 const log = path.join(process.env.HOME, 'received-' + process.env.WHEELHOUSE_ID + '.log')
 fs.writeFileSync(path.join(process.env.HOME, 'argv-' + process.env.WHEELHOUSE_ID + '.json'), JSON.stringify(process.argv.slice(2)))
 const out = (text) => process.stdout.write(text)
 let showing = false
 let sticky = false
-const menu = () => { out('\\x1b[2J\\x1b[H' + MENU.replace(/\\n/g, '\\r\\n')); showing = true }
+const menu = (m = MENU) => { out('\\x1b[2J\\x1b[H' + m.replace(/\\n/g, '\\r\\n')); showing = true }
 // The menu with four more lines under it, which no longer reads as a question.
 const busyMenu = () => out('\\x1b[2J\\x1b[H' + MENU.replace(/\\n/g, '\\r\\n') + 'step 1\\r\\nstep 2\\r\\nstep 3\\r\\nstep 4\\r\\n')
 process.stdin.setRawMode(true)
@@ -34,6 +37,8 @@ process.stdin.on('data', (chunk) => {
   const text = chunk.toString()
   if (text.includes('STAND_IN_REPLY')) for (const ms of [1000, 2000, 3000]) setTimeout(() => out('BUILD FAILED\\r\\n'), ms)
   if (text.includes('STAND_IN_LATE')) setTimeout(() => out('BUILD FAILED\\r\\n'), 6000)
+  // 1 s into the 2 s window after an estimated Done that lands at about 2.5 s.
+  if (text.includes('STAND_IN_AFTER_DONE')) setTimeout(() => out('BUILD FAILED\\r\\n'), 3500)
   // Output after a notice without typing after it: 'OSC_DONE STAND_IN_BURST' is one input, the notice then the lines.
   if (text.includes('STAND_IN_BURST')) for (let i = 1; i <= 20; i++) setTimeout(() => out('line ' + i + '\\r\\n'), i * 50)
   // A turn Codex starts by itself 3 s after 'OSC_DONE STAND_IN_NEXT_TURN', with no typing: its lines, then its notice.
@@ -51,6 +56,7 @@ process.stdin.on('data', (chunk) => {
   else if (showing && text.includes('\\r')) {
     if (!sticky) { out('\\x1b[2J\\x1b[HANSWERED\\r\\n'); showing = false }
   } else if (text.includes('SHOW_STICKY_MENU')) { menu(); sticky = true }
+  else if (text.includes('SHOW_REFUSAL_MENU')) menu(REFUSAL_MENU)
   else if (text.includes('SHOW_MENU_THEN_REPAINT')) {
     menu()
     for (let ms = 500; ms <= 2000; ms += 300) setTimeout(busyMenu, ms)

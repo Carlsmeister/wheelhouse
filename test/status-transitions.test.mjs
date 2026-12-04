@@ -274,3 +274,14 @@ test("a loop's prompt moves a Codex Done to Working", { timeout: 30000 }, async 
   }
   await close('x-loop', ws)
 })
+
+// Codex's Done comes from its notice only: the estimate is for agents with neither hooks nor notices.
+test('a prompt to Codex whose turn goes quiet without its notice ends idle, not done', { timeout: 30000 }, async () => {
+  const ws = await board.open('x-no-notice', { agent: 'codex' })
+  await board.api('POST', '/api/pty/x-no-notice/input', { prompt: 'Run the build. STAND_IN_REPLY' })
+  assert.ok(await board.until(async () => (await board.tail('x-no-notice')).split('BUILD FAILED').length === 4, 8000), 'the lines never came')
+  assert.ok(await reaches('x-no-notice', 'idle', 8000), 'the quiet never settled to idle')
+  const all = seen.filter((e) => e.type === 'status' && e.id === 'x-no-notice').map((e) => e.status)
+  assert.ok(!all.includes('done'), `a turn with no notice reached done: ${all}`)
+  await close('x-no-notice', ws)
+})

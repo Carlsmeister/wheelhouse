@@ -261,13 +261,13 @@ function setEdgeIn(wsId: string, edgeId: string, patch: Partial<HandoffData>) {
   }))
 }
 
-// A console just finished: every automatic wire leaving it hands its work on (hooked agents only, see firesWires).
+// A console just finished: every automatic wire leaving it hands its work on (any agent with a command, see firesWires).
 // A reviewer's verdict decides the next round: approved ends it, fixes go back to the author, and after
 // `maxRounds` the loop stops and hands over to you.
 // shortcut: wires fire from the page, so a console that finishes while no page is open and connected
 // hands nothing on. Running hand-offs on the server is deferred (#16, defect 3): the server would need
-// the board's edges and helper links, and #15 and #17 are still changing when done fires and what a
-// hand-off reads. Move them there once those have landed.
+// the board's edges and helper links, and #17 is still changing what a hand-off reads. Move them there
+// once it has landed.
 function autoHandoff(id: string, at?: number) {
   const s = useStore.getState()
   const hit = findConsole(s, id)

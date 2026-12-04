@@ -178,7 +178,7 @@ type S = {
   jumpTo: (id: string) => void
   connectConsoles: (source: string, target: string) => boolean
   toggleWire: (orch: string, target: string) => void
-  handoff: (from: string, to: string, mode?: LinkMode, pattern?: string) => Promise<{ sent?: boolean; approved?: boolean } | undefined>
+  handoff: (from: string, to: string, mode?: LinkMode, pattern?: string, at?: number) => Promise<{ sent?: boolean; approved?: boolean } | undefined>
   setEdgeData: (id: string, patch: Partial<HandoffData>) => void
   addEdge: (edge: Edge) => void
   removeEdge: (id: string) => void
@@ -266,7 +266,7 @@ function setEdgeIn(wsId: string, edgeId: string, patch: Partial<HandoffData>) {
 // `maxRounds` the loop stops and hands over to you.
 // ponytail: wire state is patched on the open workspace only; a review running on a tab you are not
 // looking at keeps its round count until you open it.
-function autoHandoff(id: string) {
+function autoHandoff(id: string, at?: number) {
   const s = useStore.getState()
   const hit = findConsole(s, id)
   if (!hit || !firesWires(agentById(hit.node.data.agent))) return
@@ -277,12 +277,12 @@ function autoHandoff(id: string) {
     const kind = d.kind ?? 'handoff'
     if (e.source === id && d.auto && kind !== 'context') {
       if (kind === 'review') setEdgeIn(hit.ws.id, e.id, { reviewing: true })
-      s.handoff(id, e.target, LINK_MODE[kind], kind === 'condition' ? d.pattern : undefined)
+      s.handoff(id, e.target, LINK_MODE[kind], kind === 'condition' ? d.pattern : undefined, at)
     }
     if (e.target === id && kind === 'review' && d.reviewing) {
       setEdgeIn(hit.ws.id, e.id, { reviewing: false })
       const rounds = (d.rounds ?? 0) + 1
-      void s.handoff(id, e.source, 'feedback').then((r) => {
+      void s.handoff(id, e.source, 'feedback', undefined, at).then((r) => {
         if (r?.approved) {
           setEdgeIn(hit.ws.id, e.id, { rounds: 0 })
           s.notify(`${name(id)} approved ${name(e.source)}'s work`)
@@ -475,7 +475,7 @@ export const useStore = create<S>((set, get) => {
           })
           if (e.type === 'status' && before && before !== e.status) {
             announce(e.id, e.status)
-            if (e.status === 'done') autoHandoff(e.id)
+            if (e.status === 'done') autoHandoff(e.id, e.at)
           }
         } else if (e.type === 'exit') {
           set((s) => ({ exits: { ...s.exits, [e.id]: e.code } }))
@@ -965,7 +965,7 @@ export const useStore = create<S>((set, get) => {
       return true
     },
 
-    handoff: async (from, to, mode = 'brief', pattern) => {
+    handoff: async (from, to, mode = 'brief', pattern, at) => {
       const name = (id: string) => findConsole(get(), id)?.node.data
       const a = name(from)
       const b = name(to)
@@ -975,7 +975,7 @@ export const useStore = create<S>((set, get) => {
         return
       }
       try {
-        const r = await api.handoff({ from, to, fromName: a.name, toName: b.name, role: b.role, mode, pattern })
+        const r = await api.handoff({ from, to, fromName: a.name, toName: b.name, role: b.role, mode, pattern, at })
         const said: Record<LinkMode, string> = {
           brief: `${a.name} handed off to ${b.name}`,
           reply: `${a.name}'s reply went to ${b.name}`,

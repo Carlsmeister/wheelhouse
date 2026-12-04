@@ -702,7 +702,7 @@ async function handoffBrief(s) {
   }
 }
 
-const recentHandoffs = new Map() // `${from}>${to}` -> ts: two open tabs must not hand off twice
+const recentHandoffs = new Map() // `${from}>${to}:${mode}` -> statusAt of the last done handed off: two open tabs acting on one done hand off once
 
 // The model may wrap its JSON in prose or a ```json fence.
 function parseJSON(text) {
@@ -1036,8 +1036,10 @@ const server = http.createServer(async (req, res) => {
       if (body.pattern && !matches(said(), String(body.pattern))) return json(res, 200, { ok: true, sent: false })
       if (mode === 'feedback' && approved(said())) return json(res, 200, { ok: true, sent: false, approved: true })
       const key = `${from.id}>${to.id}:${mode}`
-      if (Date.now() - (recentHandoffs.get(key) || 0) < 20_000) return json(res, 200, { ok: true, duplicate: true })
-      recentHandoffs.set(key, Date.now())
+      if (Number.isFinite(body.at)) {
+        if (body.at <= (recentHandoffs.get(key) ?? -Infinity)) return json(res, 200, { ok: true, duplicate: true })
+        recentHandoffs.set(key, body.at)
+      }
       broadcast({ type: 'handoff', from: from.id, to: to.id, state: 'summarizing' })
       const needsBrief = mode === 'brief' || mode === 'review' || mode === 'context'
       const brief = needsBrief ? await handoffBrief(from) : ''

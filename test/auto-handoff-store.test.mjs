@@ -64,3 +64,9 @@ test('an approved review on a workspace that is not open resets its rounds and s
   assert.equal(edge().data.rounds, 0)
   assert.equal(edge().data.auto, true)
 })
+
+test('an automatic hand-off sends the statusAt of the done it acts on', async () => {
+  board('another workspace')
+  await finish('author'); await finish('reviewer') // done at 1, then at 3
+  assert.deepEqual(handoffs.map((h) => [h.mode, h.at]), [['review', 1], ['feedback', 3]])
+})

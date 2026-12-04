@@ -89,3 +89,19 @@ test('a hand-off whose final reply never lands goes ahead after the wait', async
   assert.ok(await board.until(() => board.received('w-to2').includes('just replied')))
   await remove('w-none', 'w-to2')
 })
+
+test('a console without a transcript is read only after the last prompt sent to it', async () => {
+  await board.open('p-src')
+  await board.open('p-dst')
+  await board.api('POST', '/api/pty/p-src/input', { prompt: 'STAND_IN_REDRAW PROMPT_ONLY_WORD please' })
+  assert.ok(await board.until(() => board.received('p-src').includes('PROMPT_ONLY_WORD please\r')), 'the prompt was never submitted')
+  await sleep(1000) // past the redraw and PROMPT_REDRAW_MS
+  await board.api('POST', '/api/pty/p-src/input', { data: 'ANSWER_WORDS' })
+  assert.ok(await board.until(async () => (await board.tail('p-src')).includes('ANSWER_WORDS')), 'the answer never reached the screen')
+  assert.ok((await board.tail('p-src')).includes('> STAND_IN_REDRAW PROMPT_ONLY_WORD'), 'the stand-in never redrew the prompt')
+  assert.equal((await (await handoff({ from: 'p-src', to: 'p-dst', mode: 'brief', pattern: 'PROMPT_ONLY_WORD' })).json()).sent, false)
+  assert.equal((await (await handoff({ from: 'p-src', to: 'p-dst', mode: 'reply' })).json()).sent, true)
+  assert.ok(await board.until(() => /Ada just replied:[\s\S]*ANSWER_WORDS/.test(board.received('p-dst'))), 'the reply never arrived')
+  assert.ok(!board.received('p-dst').includes('PROMPT_ONLY_WORD'), "the prompt's own words were forwarded")
+  await remove('p-src', 'p-dst')
+})

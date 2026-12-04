@@ -25,6 +25,7 @@ const log = path.join(process.env.HOME, 'received-' + process.env.WHEELHOUSE_ID 
 fs.writeFileSync(path.join(process.env.HOME, 'argv-' + process.env.WHEELHOUSE_ID + '.json'), JSON.stringify(process.argv.slice(2)))
 const out = (text) => process.stdout.write(text)
 let showing = false
+let typed = ''
 let sticky = false
 const menu = (m = MENU) => { out('\\x1b[2J\\x1b[H' + m.replace(/\\n/g, '\\r\\n')); showing = true }
 // The menu with four more lines under it, which no longer reads as a question.
@@ -35,6 +36,8 @@ if (fs.existsSync('ask-at-start')) menu()
 process.stdin.on('data', (chunk) => {
   fs.appendFileSync(log, chunk)
   const text = chunk.toString()
+  if (!text.includes('\\r')) typed += text
+  else { const line = typed; typed = ''; if (line.includes('STAND_IN_REDRAW')) setTimeout(() => out('> ' + line + '\\r\\n'), 100) }
   if (text.includes('STAND_IN_REPLY')) for (const ms of [1000, 2000, 3000]) setTimeout(() => out('BUILD FAILED\\r\\n'), ms)
   if (text.includes('STAND_IN_LATE')) setTimeout(() => out('BUILD FAILED\\r\\n'), 6000)
   // 1 s into the 2 s window after an estimated Done that lands at about 2.5 s.

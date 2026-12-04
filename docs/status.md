@@ -24,10 +24,12 @@ How each one looks, Needs you's ring, head and dot included: [DESIGN.md](../DESI
 |---|---|---|---|---|
 | **Claude Code** (hooks) | exact: SessionStart, and the idle notice (`idle_prompt`) while Working | exact: UserPromptSubmit, PreToolUse, PostToolUse | exact: a Notification of type `permission_prompt` or `elicitation_dialog`, or one without a type; its menu read off the screen usually gets there first. Other Notification types (`auth_success`) change nothing | exact: Stop |
 | **Codex** (OSC 9 notifications) | estimated: 2.5 s without output | estimated: output | exact: the approval notice ("Approval requested…", "Codex wants to edit…"), or its menu read off the screen | exact: the turn-complete notice, which also ends a Needs you |
-| **Gemini and every other catalogue agent** | estimated: 2.5 s without output | estimated: output | estimated: a numbered or pointer menu read off the screen | not supported until #15 |
+| **Gemini and every other catalogue agent** | estimated: 2.5 s without output | estimated: output | estimated: a numbered or pointer menu read off the screen | estimated: the first 2.5 s without output after a turn started, by a prompt or a Return typed after text ([README](../README.md#supported-agents)) |
 | **Plain shell** | estimated: 2.5 s without output | estimated: output | not supported | not supported |
 
 - **Paused and Stopped are exact for every agent**: the board pauses and stops the process itself.
+- **Every agent's Done fires its wires**, exact or estimated. An estimated Done holds through
+  nothing: output after it sets Working, and the quiet after that settles Ready.
 - **Codex's Done holds through its redraw only.** Codex redraws as its turn ends, so output in the
   2 s after the turn-complete notice leaves Done standing. Output after that is taken for a turn
   Codex started by itself, such as a message queued during the last one: it sets Working, and
@@ -38,8 +40,8 @@ How each one looks, Needs you's ring, head and dot included: [DESIGN.md](../DESI
   are modelled from strings in the Codex binary, never captured from a real Codex run. If the
   notices never arrive, Needs you comes only from the screen yet still shows as exact, and Done
   never comes.
-- **Gemini's follow-up is #15**: Gemini CLI has hooks, OSC 9 notifications and window-title
-  icons, and any of them could make its states exact.
+- **Gemini's states could be exact**: Gemini CLI has hooks, OSC 9 notifications and window-title
+  icons, and any of them could replace the estimate.
 
 ## The hold
 

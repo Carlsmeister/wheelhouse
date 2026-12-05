@@ -338,7 +338,7 @@ function spawnSession({ id, agentId, cwd, cols, rows, sessionId, resume, yolo, l
   })
   const screen = new headless.Terminal({ cols: cols || 100, rows: rows || 30, scrollback: 0, allowProposedApi: true })
   // A lead's helpers skip permissions only when the lead does and the board asked for it too.
-  const s = { id, agent, cwd: dir, yolo: !!yolo, lead: !!leadSecret, leadSecret, helpersYolo: !!(leadSecret && yolo && helpersYolo), profile, pty: p, screen, ask: null, activity: null, outbox: '', flushTimer: null, unacked: new Map(), paused_output: false, stallTimer: null, buf: '', status: 'idle', statusAt: Date.now(), clients: new Set(), paused: false, idleTimer: null, quietUntil: 0, lastInputAt: 0, lastOutputAt: 0, subagents: new Map(), turn: false, typed: false }
+  const s = { id, agent, cwd: dir, yolo: !!yolo, lead: !!leadSecret, leadSecret, helpersYolo: !!(leadSecret && yolo && helpersYolo), profile, pty: p, screen, ask: null, activity: null, outbox: '', flushTimer: null, unacked: new Map(), paused_output: false, stallTimer: null, buf: '', bufTotal: 0, status: 'idle', statusAt: Date.now(), clients: new Set(), paused: false, idleTimer: null, quietUntil: 0, lastInputAt: 0, lastOutputAt: 0, subagents: new Map(), turn: false, typed: false }
   // The screen's parser reassembles a notification split across writes.
   if (agent.notify) {
     screen.parser.registerOscHandler(9, (text) => {
@@ -348,6 +348,7 @@ function spawnSession({ id, agentId, cwd, cols, rows, sessionId, resume, yolo, l
   }
   p.onData((d) => {
     s.buf = s.buf.length + d.length > MAX_BUF ? (s.buf + d).slice(-MAX_BUF) : s.buf + d
+    s.bufTotal += d.length
     s.lastOutputAt = Date.now()
     s.outbox += d
     s.flushTimer ??= setTimeout(() => flushOutput(s), FLUSH_MS)
@@ -463,6 +464,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 // text is still there at the bottom of the screen, Return goes once more. Never with a question on
 // screen (Return would answer it), and never over something else the person may be typing.
 const SUBMIT_WAIT_MS = 1500
+const PROMPT_REDRAW_MS = 500
 const INPUT_LINES = 8
 const stillTyped = (s, text) =>
   new Promise((resolve) => s.screen.write('', () => resolve(sessions.get(s.id) === s && screenOf(s.screen).split('\n').slice(-INPUT_LINES).join('\n').includes(text.trim().slice(0, 20)))))
@@ -514,6 +516,8 @@ function sendPrompt(s, raw, wanted = () => true) {
     await sleep(120)
     if (sessions.get(s.id) !== s || asking(s) || (await questionOnScreen(s))) return false
     writeTo(s, '\r')
+    // A TUI draws the prompt it just took into its history, after the Return.
+    setTimeout(() => (s.promptAt = s.bufTotal), PROMPT_REDRAW_MS)
     if (!s.agent.hooks) s.turn = true
     s.typed = false // its Return sends what was typed in the terminal too
     // A hook-less Done would otherwise take this turn's first output for its redraw. Claude's
@@ -661,6 +665,15 @@ function transcriptTail(file, bytes = 2 * 1024 * 1024) {
   }
 }
 
+// A Stop hook can fire before Claude's final reply reaches the transcript, so a hand-off waits for it.
+const REPLY_WAIT_MS = 3000
+async function replyLanded(s) {
+  const file = transcriptFile(s)
+  if (!file) return
+  const start = Date.now()
+  while (!readTranscript(transcriptTail(file)).lastReply && Date.now() - start < REPLY_WAIT_MS) await sleep(200)
+}
+
 function conversationOf(s) {
   const file = transcriptFile(s)
   if (!file) return []
@@ -680,13 +693,14 @@ function contextOf(s) {
   return s.memo.report
 }
 
-function conversationText(s, max = 15000) {
+function conversationText(s, { max = 15000, sincePrompt = false } = {}) {
   const file = transcriptFile(s)
   if (file) {
-    const { lines, lastReply } = readTranscript(fs.readFileSync(file, 'utf8').split('\n').slice(-400).join('\n'))
+    const { lines, lastReply } = readTranscript(transcriptTail(file).split('\n').slice(-400).join('\n'))
     if (lines.length) return { context: lines.join('\n').slice(-max), lastReply: lastReply.slice(0, 6000) }
   }
-  return { context: s.buf.replace(ANSI, '').replace(/\n{3,}/g, '\n\n').slice(-max), lastReply: '' }
+  const screen = sincePrompt ? s.buf.slice(Math.max(0, s.buf.length - (s.bufTotal - (s.promptAt ?? 0)))) : s.buf
+  return { context: screen.replace(ANSI, '').replace(/\n{3,}/g, '\n\n').slice(-max), lastReply: '' }
 }
 
 // The summary gives the next agent the story; the final reply goes in verbatim, because that is
@@ -1034,9 +1048,10 @@ const server = http.createServer(async (req, res) => {
       if (!to) return json(res, 409, { error: `${toName} is not running` })
       if (from === to) return json(res, 400, { error: 'an agent cannot hand off to itself' })
       const mode = ['brief', 'reply', 'review', 'feedback', 'context'].includes(body.mode) ? body.mode : 'brief'
+      await replyLanded(from)
       // Forwarding and conditions look at what A said last: Claude's transcript reply, or its screen.
       const said = () => {
-        const { context, lastReply } = conversationText(from)
+        const { context, lastReply } = conversationText(from, { sincePrompt: true })
         return lastReply || context.slice(-3000)
       }
       if (body.pattern && !matches(said(), String(body.pattern))) return json(res, 200, { ok: true, sent: false })
